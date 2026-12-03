@@ -15,6 +15,13 @@ const dietService = require('./diet-service');
 
 const Anthropic = AnthropicModule.default || AnthropicModule;
 const MODEL = process.env.AI_SCANNER_MODEL || 'claude-opus-5-5';
+// Models that accept the server-side fallback (a backup model if a request is
+// declined). Cheaper models such as claude-haiku-5-5 reject it, so it is only
+// sent for these.
+const FALLBACK_MODELS = new Set(['claude-opus-5-5', 'claude-opus-5', 'claude-sonnet-5-5', 'claude-fable-5-2', 'claude-fable-5-1']);
+const fallbackOptions = FALLBACK_MODELS.has(MODEL)
+  ? { betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }
+  : {};
 const DAILY_LIMIT = Math.max(1, Number(process.env.AI_SCANS_PER_DAY) || 15);
 const MAX_IMAGE_BYTES = 4 * 1024 * 1024;
 const SCAN_TTL_MS = 30 * 60 * 1000;
@@ -172,8 +179,7 @@ async function scanMeal(userId, { image, note }) {
     response = await getClient().beta.messages.parse({
       model: MODEL,
       max_tokens: 16000,
-      betas: ['server-side-fallback-2026-07-01'],
-      fallbacks: 'default',
+      ...fallbackOptions,
       output_config: { effort: 'medium', format: betaZodOutputFormat(ScanResult) },
       system: SYSTEM_PROMPT,
       messages: [{
