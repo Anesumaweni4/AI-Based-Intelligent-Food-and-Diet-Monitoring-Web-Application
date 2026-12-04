@@ -8,7 +8,6 @@ const { getNutrition, GOALS, MEAL_SLOTS, BODY_GOALS } = require('./diet-model');
 const dietService = require('./diet-service');
 const { applyMenuImages } = require('./menu-images');
 const reminders = require('./reminders');
-const aiScanner = require('./ai-scanner');
 const delivery = require('./delivery');
 
 const app = express();
@@ -762,7 +761,7 @@ async function requireStudentApi(req, res, next) {
 const jsonBodyParser = express.json();
 const feedbackJsonBodyParser = express.json({ limit: '7mb' });
 app.use((req, res, next) => {
-  const isFeedbackSubmission = req.method === 'POST' && (req.path === '/api/feedback' || req.path === '/api/diet/scan');
+  const isFeedbackSubmission = req.method === 'POST' && req.path === '/api/feedback';
   const parser = isFeedbackSubmission
     ? feedbackJsonBodyParser
     : jsonBodyParser;
@@ -1448,42 +1447,6 @@ app.post('/api/diet/meals', requireStudentApi, async (req, res) => {
   } catch (error) {
     console.error('Error recording diet meal:', error);
     res.status(500).json({ message: 'Unable to record that meal.' });
-  }
-});
-
-// ---------------------------------------------------------------------------
-// AI meal photo scanner (Claude vision)
-// ---------------------------------------------------------------------------
-app.get('/api/diet/scan', requireStudentApi, (req, res) => {
-  res.json(aiScanner.status(req.accountUser.id));
-});
-
-app.post('/api/diet/scan', requireStudentApi, async (req, res) => {
-  try {
-    const { status, ...payload } = await aiScanner.scanMeal(req.accountUser.id, {
-      image: req.body && req.body.image,
-      note: req.body && req.body.note
-    });
-    res.status(status).json(payload);
-  } catch (error) {
-    console.error('Error scanning meal photo:', error);
-    res.status(500).json({ message: 'Unable to scan that photo right now.' });
-  }
-});
-
-app.post('/api/diet/scan/log', requireStudentApi, async (req, res) => {
-  const slot = typeof req.body.slot === 'string' && req.body.slot ? req.body.slot : null;
-  if (slot && !MEAL_SLOTS.includes(slot)) {
-    return res.status(400).json({ message: 'Choose breakfast, lunch, supper, snack or late night.' });
-  }
-  try {
-    const { status, ...payload } = await aiScanner.logScan(req.accountUser.id, {
-      scanId: req.body.scanId, items: req.body.items, servings: req.body.servings, slot, day: parseDietDay(req.body.day)
-    });
-    res.status(status).json(payload);
-  } catch (error) {
-    console.error('Error logging scanned meal:', error);
-    res.status(500).json({ message: 'Unable to add that meal to your diary.' });
   }
 });
 

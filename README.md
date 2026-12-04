@@ -353,18 +353,6 @@ How it works: `public/sw.js` (service worker) shows the notification; `reminders
 
 **Render free plan:** the server sleeps after 15 minutes without visitors, and a sleeping server cannot send reminders. Create a free job on [cron-job.org](https://cron-job.org) that opens `https://<your-site>/api/reminders/tick` every 5 minutes. This keeps the server awake and sends anything that is due (each reminder still goes out only once, and a missed one is caught up within an hour). If `REMINDER_CRON_SECRET` is set, add `?key=<secret>` to that address.
 
-## AI meal photo scanner
-
-On the **Diet** page (Today tab) students tap **Take a photo** of any meal: from THE KITCHEN, home or the market. The photo is shrunk in the browser and sent to Claude (`claude-opus-5-5`, vision) with the student's progress for today. The AI returns, as structured JSON:
-
-- every food on the plate with its portion, grams, calories, protein, carbohydrates, fat, fibre, sugar and how sure it is (Sure / Likely / Unsure);
-- whether the plate is balanced (or needs vegetables or protein, or is high in fat or sugar);
-- one personal tip based on what the student still needs today.
-
-The student unticks anything wrong, chooses how much they ate and the meal, and taps **Add to my diary**. The nutrition is taken from the stored scan on the server (not from the browser) and logged with the source `ai-photo`, so it feeds the same scores, ML models and coach as every other meal. The photo itself is not stored.
-
-Setup: add `ANTHROPIC_API_KEY` on Render. Without it the card shows that the scanner is being set up and the rest of the site works normally. Each student can scan 15 photos a day (`AI_SCANS_PER_DAY`); failed scans are not counted. Code: `ai-scanner.js` (server), `public/ai-scanner-client.js` (card). Requests use refusal fallbacks (`fallbacks: "default"`) so a declined request is retried automatically on another model.
-
 ## Delivery with a rider app and live tracking
 
 Students choose **Pickup** (free) or **Delivery** (fixed fee, `DELIVERY_FEE`, default $3.50) in the cart, type the name of their residence and share their live location (required, so the rider can find them). Each delivery order gets a random **4-digit delivery code**.
