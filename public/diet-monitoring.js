@@ -964,6 +964,15 @@ function openActivityCheckIn() {
 }
 
 activityDialog.addEventListener('click', async (event) => {
+  // A tap on the blurred backdrop (outside the card) closes the check-in.
+  if (event.target === activityDialog) {
+    const box = activityDialog.getBoundingClientRect();
+    const inside = event.clientX >= box.left && event.clientX <= box.right && event.clientY >= box.top && event.clientY <= box.bottom;
+    if (!inside) {
+      activityDialog.close();
+      return;
+    }
+  }
   if (event.target.closest('[data-activity-close]')) {
     activityDialog.close();
     return;

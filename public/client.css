@@ -5893,10 +5893,19 @@ body.cart-open {
    Hourly activity check-in dialog (redesign)
    -------------------------------------------------------------------------- */
 .ac-dialog {
-  position: relative;
+  /* Must stay fixed: with relative/absolute the open dialog is placed at the
+     top of the page, so a student who has scrolled down only sees the
+     blurred backdrop and cannot close it (no Escape key on phones). */
+  position: fixed;
+  inset: 0;
   width: min(460px, calc(100% - 24px));
+  height: fit-content;
+  max-height: calc(100dvh - 24px);
+  margin: auto;
   padding: 26px;
-  overflow: hidden;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
   background:
     radial-gradient(circle at 100% 0, rgba(63, 122, 82, 0.12), transparent 45%),
     #fff;
