@@ -81,7 +81,7 @@
       ridersEl.innerHTML = `
         <div class="dl-empty">
           <strong>No rider accounts yet.</strong>
-          <span>Go to <a href="#settings">Team &amp; security</a>, choose <b>Delivery rider</b> and create one. Riders sign in on the normal login page and go straight to the rider app.</span>
+          <span>Go to <a href="#settings">Team &amp; security</a>, choose <b>Delivery rider</b> and create one. Riders sign in on the normal login page and go straight to Kitchen Runner.</span>
         </div>`;
       return;
     }

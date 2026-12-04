@@ -2989,7 +2989,7 @@ app.patch('/api/orders/:id/status', requireCashierOrAdminApi, async (req, res) =
 });
 
 // ---------------------------------------------------------------------------
-// Delivery: rider app and live tracking
+// Delivery: Kitchen Runner (rider app) and live tracking
 // ---------------------------------------------------------------------------
 app.get('/api/rider/jobs', requireRiderApi, async (req, res) => {
   try {

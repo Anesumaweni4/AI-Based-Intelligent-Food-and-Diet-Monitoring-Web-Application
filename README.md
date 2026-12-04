@@ -353,20 +353,20 @@ How it works: `public/sw.js` (service worker) shows the notification; `reminders
 
 **Render free plan:** the server sleeps after 15 minutes without visitors, and a sleeping server cannot send reminders. Create a free job on [cron-job.org](https://cron-job.org) that opens `https://<your-site>/api/reminders/tick` every 5 minutes. This keeps the server awake and sends anything that is due (each reminder still goes out only once, and a missed one is caught up within an hour). If `REMINDER_CRON_SECRET` is set, add `?key=<secret>` to that address.
 
-## Delivery with a rider app and live tracking
+## Delivery with Kitchen Runner (rider app) and live tracking
 
 Students choose **Pickup** (free) or **Delivery** (fixed fee, `DELIVERY_FEE`, default $3.50) in the cart, type the name of their residence and share their live location (required, so the rider can find them). Each delivery order gets a random **4-digit delivery code**.
 
 | Step | Who | What happens |
 | --- | --- | --- |
 | Order placed | Student | Fee added to the total; order appears for riders as a new job |
-| Accept | Rider | Rider app (`/rider.html`) shows new jobs with a chime; first rider to accept gets it |
+| Accept | Rider | Kitchen Runner (`/rider.html`) shows new jobs with a chime; first rider to accept gets it |
 | Preparing / Ready for rider | Kitchen | Orders board; delivery orders cannot be marked "collected" |
 | Picked up | Rider | Status becomes *Out for Delivery*; rider goes online and shares GPS every few seconds |
 | On the way | Student | **Track** opens a live map (OpenStreetMap) with the rider, the student and the kitchen, plus an ETA |
 | Delivered | Rider | Rider enters the student's code; a wrong code is refused. Meal goes into the diet diary |
 
-The student gets a phone notification (Web Push) at every step. Riders see the address, the items, cash to collect, and one-tap Call / WhatsApp / Directions. Admins create rider accounts under **Team & security** (account type *Delivery rider*), or set `RIDER_USERNAME`, `RIDER_PASSWORD` (14+ characters) and `RIDER_NAME` on Render to create the first rider automatically. The admin panel has a **Deliveries** section with live totals, every rider (online or offline, jobs and fees today) and every delivery order, where the admin can give an order to a rider, move it to another rider, or open it for any rider; cashiers and admins can also open the rider app when no rider is on shift. Optional: set `KITCHEN_LAT` and `KITCHEN_LNG` to show the kitchen on the map. Code: `delivery.js`, `public/rider.html`, `public/rider.js`, `public/track.js`.
+The student gets a phone notification (Web Push) at every step. Riders see the address, the items, cash to collect, and one-tap Call / WhatsApp / Directions. Admins create rider accounts under **Team & security** (account type *Delivery rider*), or set `RIDER_USERNAME`, `RIDER_PASSWORD` (14+ characters) and `RIDER_NAME` on Render to create the first rider automatically. The admin panel has a **Deliveries** section with live totals, every rider (online or offline, jobs and fees today) and every delivery order, where the admin can give an order to a rider, move it to another rider, or open it for any rider; cashiers and admins can also open Kitchen Runner when no rider is on shift. Optional: set `KITCHEN_LAT` and `KITCHEN_LNG` to show the kitchen on the map. Code: `delivery.js`, `public/rider.html`, `public/rider.js`, `public/track.js`.
 
 ## Client feedback chatbot
 

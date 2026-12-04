@@ -1,4 +1,4 @@
-// Rider app: accept delivery jobs, pick them up, share live location while on
+// Kitchen Runner (rider app): accept delivery jobs, pick them up, share live location while on
 // the road, and confirm hand-over with the student's 4-digit code.
 (() => {
   const $ = (id) => document.getElementById(id);
@@ -147,8 +147,8 @@
       if (knownAvailable && [...ids].some((id) => !knownAvailable.has(id))) {
         chime();
         say('🔔 New delivery order!', 'good');
-        document.title = '🔔 New order | Kitchen Rider';
-        setTimeout(() => { document.title = 'Rider | THE KITCHEN'; }, 8000);
+        document.title = '🔔 New order | Kitchen Runner';
+        setTimeout(() => { document.title = 'Kitchen Runner | THE KITCHEN'; }, 8000);
       }
       knownAvailable = ids;
       render();
