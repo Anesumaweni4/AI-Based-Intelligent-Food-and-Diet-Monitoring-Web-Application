@@ -1138,7 +1138,9 @@ async function initializeDatabase({ seedData = true, requireEmpty = false } = {}
     ['rider_location_at', 'TIMESTAMP', 'DATETIME'],
     ['dispatched_at', 'TIMESTAMP', 'DATETIME'],
     ['delivered_at', 'TIMESTAMP', 'DATETIME'],
-    ['delivery_code_failures', 'INT NOT NULL DEFAULT 0', 'INTEGER NOT NULL DEFAULT 0']
+    ['delivery_code_failures', 'INT NOT NULL DEFAULT 0', 'INTEGER NOT NULL DEFAULT 0'],
+    // 'kiosk' for orders placed on the self-order tablet in the kitchen
+    ['order_source', "VARCHAR(10) NOT NULL DEFAULT 'app'", "TEXT NOT NULL DEFAULT 'app'"]
   ];
   if (postgresPool) {
     for (const [name, type] of deliveryColumns) {

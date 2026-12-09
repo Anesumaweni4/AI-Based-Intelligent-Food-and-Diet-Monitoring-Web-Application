@@ -1,0 +1,132 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+<title>Order here | THE KITCHEN</title>
+<meta name="theme-color" content="#241813" />
+<meta name="mobile-web-app-capable" content="yes" />
+<meta name="apple-mobile-web-app-capable" content="yes" />
+<link rel="icon" href="/icons/icon-192.png" type="image/png" />
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png" />
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,600;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" />
+<link rel="stylesheet" href="kiosk.css?v=20261209-1" />
+</head>
+<body>
+<!-- 0. Setup: shown until an administrator turns this tablet into a kiosk -->
+<section class="screen screen-setup" id="screen-setup" hidden>
+  <div class="setup-card">
+    <span class="brand-mark">K</span>
+    <h1>Set up the self-order kiosk</h1>
+    <p>This tablet is not a kiosk yet. An administrator signs in once to turn it on. Customers will then be able to order here without an account and pay at the counter.</p>
+    <form id="setup-form" class="setup-form">
+      <label>Administrator username<input name="username" autocomplete="username" required /></label>
+      <label>Password<input name="password" type="password" autocomplete="current-password" required /></label>
+      <button type="submit" class="btn btn-primary btn-block">Turn on kiosk mode</button>
+      <p class="form-error" role="alert"></p>
+    </form>
+    <p class="setup-hint">Tip: add this page to the home screen and turn on the tablet's screen pinning (Android) or Guided Access (iPad) so customers can't leave it.</p>
+  </div>
+</section>
+
+<!-- 1. Welcome -->
+<section class="screen screen-welcome" id="screen-welcome" hidden>
+  <div class="welcome-photo" aria-hidden="true"></div>
+  <div class="welcome-content">
+    <div class="brand"><span class="brand-mark" data-exit-hold>K</span><span class="brand-name">THE KITCHEN</span></div>
+    <h1>Hungry?<br /><em>Order here.</em></h1>
+    <p>Choose your meal on the screen, then pay at the counter. No account needed.</p>
+    <div class="dining-choice">
+      <button type="button" class="dining-btn" data-dining="eat-in">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M14 6v14a4 4 0 0 0 4 4v18M10 6v10M18 6v10M34 42V6c-5 2-8 9-8 16h8"/></svg>
+        <strong>Eat in</strong>
+      </button>
+      <button type="button" class="dining-btn" data-dining="takeaway">
+        <svg viewBox="0 0 48 48" aria-hidden="true"><path d="M10 16h28l-3 26H13L10 16z"/><path d="M18 16v-4a6 6 0 0 1 12 0v4"/></svg>
+        <strong>Takeaway</strong>
+      </button>
+    </div>
+  </div>
+</section>
+
+<!-- 2. Menu -->
+<section class="screen screen-menu" id="screen-menu" hidden>
+  <header class="menu-top">
+    <div class="brand"><span class="brand-mark" data-exit-hold>K</span><span class="brand-name">THE KITCHEN</span></div>
+    <button type="button" class="dining-pill" id="dining-pill"></button>
+    <button type="button" class="btn btn-ghost" id="start-over">Start over</button>
+  </header>
+  <nav class="category-rail" id="category-rail" aria-label="Menu sections"></nav>
+  <main class="menu-main" id="menu-main">
+    <p class="menu-loading">Loading today's menu…</p>
+  </main>
+  <footer class="cart-bar" id="cart-bar" hidden>
+    <div class="cart-bar-summary"><span id="cart-count">0 items</span><strong id="cart-total">$0.00</strong></div>
+    <button type="button" class="btn btn-primary btn-lg" id="view-order">Review order</button>
+  </footer>
+</section>
+
+<!-- 3. Review -->
+<section class="screen screen-review" id="screen-review" hidden>
+  <header class="review-top">
+    <button type="button" class="btn btn-ghost" id="back-to-menu">&larr; Add more</button>
+    <h1>Your order</h1>
+    <span class="dining-pill dining-pill--static" id="review-dining"></span>
+  </header>
+  <ul class="review-lines" id="review-lines"></ul>
+  <form class="review-checkout" id="checkout-form">
+    <div class="review-total"><span>Total to pay at the counter</span><strong id="review-total">$0.00</strong></div>
+    <label class="name-field">Your name <span>we'll call it when your food is ready</span>
+      <input id="customer-name" name="customerName" maxlength="40" autocomplete="off" autocapitalize="words" required placeholder="e.g. Tendai" />
+    </label>
+    <button type="submit" class="btn btn-primary btn-lg btn-block" id="place-order">Place order</button>
+    <p class="form-error" role="alert"></p>
+  </form>
+</section>
+
+<!-- 4. Done -->
+<section class="screen screen-done" id="screen-done" hidden>
+  <div class="done-card">
+    <div class="done-tick" aria-hidden="true"><svg viewBox="0 0 48 48"><path d="M12 25l8 8 16-18"/></svg></div>
+    <p class="done-label">Your order number</p>
+    <p class="done-number" id="done-number">#0</p>
+    <h1 id="done-name">Thank you!</h1>
+    <p class="done-pay">Please pay <strong id="done-total">$0.00</strong> at the counter.<br />We'll call your name when your food is ready.</p>
+    <button type="button" class="btn btn-primary btn-lg" id="done-new">Done</button>
+    <p class="done-reset">This screen resets in <span id="done-countdown">20</span> s</p>
+  </div>
+</section>
+
+<!-- Idle warning -->
+<div class="overlay" id="idle-overlay" hidden>
+  <div class="dialog">
+    <h2>Still ordering?</h2>
+    <p>Your order will be cleared in <strong id="idle-countdown">15</strong> seconds.</p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="idle-reset">Start over</button>
+      <button type="button" class="btn btn-primary" id="idle-continue">Keep ordering</button>
+    </div>
+  </div>
+</div>
+
+<!-- Staff: turn kiosk off (hold the K logo for 3 seconds) -->
+<div class="overlay" id="exit-overlay" hidden>
+  <form class="dialog" id="exit-form">
+    <h2>Staff only</h2>
+    <p>An administrator can turn kiosk mode off on this tablet.</p>
+    <label>Administrator username<input name="username" autocomplete="off" required /></label>
+    <label>Password<input name="password" type="password" autocomplete="off" required /></label>
+    <p class="form-error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn btn-ghost" id="exit-cancel">Cancel</button>
+      <button type="submit" class="btn btn-danger">Turn off kiosk</button>
+    </div>
+  </form>
+</div>
+
+<div class="toast" id="toast" role="status" hidden></div>
+<script src="kiosk.js?v=20261209-1"></script>
+</body>
+</html>

@@ -1392,7 +1392,7 @@ function showOrderDetails(order, statusMessage = '') {
   const validDate = !Number.isNaN(placed.getTime());
   const dateText = validDate ? placed.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : 'Date unavailable';
   const timeText = validDate ? placed.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
-  const payment = order.payment_method === 'monthly' ? 'Monthly account' : order.payment_method === 'credit' ? 'Student credit' : 'Cash';
+  const payment = order.order_source === 'kiosk' ? 'Cash at the counter (self-order kiosk)' : order.payment_method === 'monthly' ? 'Monthly account' : order.payment_method === 'credit' ? 'Student credit' : 'Cash';
   const initials = String(order.customer_name || '?').trim().split(/\s+/).slice(0, 2).map((part) => part[0].toUpperCase()).join('');
   const icon = (path) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
 
@@ -2221,3 +2221,22 @@ setInterval(loadClientFeedback, 15000);
 setInterval(loadMonthlyInvoices, 15000);
 setInterval(loadInventory, 12000);
 setInterval(loadTransactions, 12000);
+
+// Self-order kiosk: invalidate every kiosk tablet (e.g. if one goes missing).
+const kioskSignOutAllButton = document.getElementById('kiosk-sign-out-all');
+if (kioskSignOutAllButton) {
+  kioskSignOutAllButton.addEventListener('click', async () => {
+    const status = document.getElementById('kiosk-status');
+    if (!window.confirm('Sign out every kiosk tablet? Each one will need to be set up again.')) return;
+    kioskSignOutAllButton.disabled = true;
+    try {
+      const response = await fetch('/api/admin/kiosk/sign-out-all', { method: 'POST', credentials: 'same-origin' });
+      const data = await response.json().catch(() => ({}));
+      status.textContent = data.message || (response.ok ? 'Done.' : 'Unable to sign out the kiosks.');
+    } catch {
+      status.textContent = 'Unable to reach the server.';
+    } finally {
+      kioskSignOutAllButton.disabled = false;
+    }
+  });
+}

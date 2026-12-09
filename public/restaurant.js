@@ -196,14 +196,16 @@ function renderOrderCard(order) {
 
       <div class="kitchen-chips">
         <span class="kitchen-chip">
-          ${isPickup
+          ${order.order_source === 'kiosk'
+            ? '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M11 18h2"/></svg>Kiosk walk-in'
+            : isPickup
             ? '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 8h14l-1 12H6L5 8z"/><path d="M9 8V6a3 3 0 0 1 6 0v2"/></svg>Pickup'
             : `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 21s-7-6.2-7-11.5a7 7 0 0 1 14 0C19 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>Delivery · ${escapeHtml(order.address)}`}
         </span>
         <span class="kitchen-chip">
           ${order.payment_method === 'credit'
             ? '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M16 13.5h2"/></svg>Student credit'
-            : '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>Cash'}
+            : '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>' + (order.order_source === 'kiosk' ? 'Pay at counter' : 'Cash')}
         </span>
       </div>
 

@@ -1,0 +1,371 @@
+// Self-order kiosk: walk-in customers order on a tablet and pay at the counter.
+(function () {
+  'use strict';
+
+  const IDLE_WARNING_MS = 75 * 1000; // no touches for this long shows "Still ordering?"
+  const IDLE_GRACE_SECONDS = 15;
+  const DONE_RESET_SECONDS = 20;
+  const MENU_REFRESH_MS = 60 * 1000;
+  const MAX_PER_ITEM = 10;
+
+  const $ = (id) => document.getElementById(id);
+  const screens = ['setup', 'welcome', 'menu', 'review', 'done'];
+  const state = { dining: null, menu: [], cart: new Map(), current: null, placing: false };
+  let idleTimer = null;
+  let idleCountdown = null;
+  let doneCountdown = null;
+  let menuTimer = null;
+
+  const money = (value) => `$${Number(value).toFixed(2)}`;
+  const escapeHtml = (value) => String(value ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const diningLabel = (d) => (d === 'eat-in' ? 'Eat in' : 'Takeaway');
+
+  function show(name) {
+    state.current = name;
+    for (const s of screens) $(`screen-${s}`).hidden = s !== name;
+    if (name === 'menu' || name === 'review') armIdle(); else disarmIdle();
+  }
+
+  function toast(message) {
+    const el = $('toast');
+    el.textContent = message;
+    el.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { el.hidden = true; }, 3500);
+  }
+
+  async function api(url, options = {}) {
+    const response = await fetch(url, {
+      credentials: 'same-origin',
+      headers: options.body ? { 'Content-Type': 'application/json' } : {},
+      ...options,
+      body: options.body ? JSON.stringify(options.body) : undefined
+    });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const error = new Error(data.message || 'Something went wrong. Please try again.');
+      error.status = response.status;
+      throw error;
+    }
+    return data;
+  }
+
+  // ---------- Menu ----------
+  async function loadMenu() {
+    try {
+      const data = await api('/api/menu');
+      state.menu = (data.items || []).map((item) => ({
+        id: Number(item.id),
+        name: item.name,
+        description: item.description || '',
+        price: Number(item.price),
+        category: item.category || 'Menu',
+        image: item.image || '',
+        stock: Math.max(0, Number(item.stock_quantity) || 0)
+      }));
+      // Drop cart lines that are no longer on the menu or have less stock now.
+      for (const [id, qty] of state.cart) {
+        const item = state.menu.find((m) => m.id === id);
+        if (!item || item.stock === 0) state.cart.delete(id);
+        else if (qty > item.stock) state.cart.set(id, item.stock);
+      }
+      if (state.current === 'menu') renderMenu();
+      renderCartBar();
+    } catch (error) {
+      if (state.current === 'menu' && !state.menu.length) {
+        $('menu-main').innerHTML = '<p class="menu-empty">The menu could not load. Please check the internet connection.</p>';
+      }
+    }
+  }
+
+  function categories() {
+    const seen = [];
+    for (const item of state.menu) if (!seen.includes(item.category)) seen.push(item.category);
+    return seen;
+  }
+
+  function renderMenu() {
+    const cats = categories();
+    const main = $('menu-main');
+    if (!state.menu.length) {
+      main.innerHTML = '<p class="menu-empty">There is no menu today. Please ask at the counter.</p>';
+      $('category-rail').innerHTML = '';
+      return;
+    }
+    $('category-rail').innerHTML = cats.map((cat, i) =>
+      `<button type="button" class="category-btn${i === 0 ? ' is-active' : ''}" data-cat="${i}">${escapeHtml(cat)}</button>`).join('');
+    main.innerHTML = cats.map((cat, i) => {
+      const items = state.menu.filter((m) => m.category === cat)
+        .sort((a, b) => (b.stock > 0) - (a.stock > 0)); // available meals first
+      return `<section class="menu-section" id="cat-${i}" data-cat="${i}">
+        <h2>${escapeHtml(cat)}</h2>
+        <div class="menu-grid">${items.map(renderItem).join('')}</div>
+      </section>`;
+    }).join('');
+  }
+
+  function renderItem(item) {
+    const qty = state.cart.get(item.id) || 0;
+    const soldOut = item.stock === 0;
+    const control = soldOut ? '' : qty
+      ? `<div class="stepper"><button type="button" data-dec="${item.id}" aria-label="One less ${escapeHtml(item.name)}">&minus;</button><span>${qty}</span><button type="button" data-inc="${item.id}" aria-label="One more ${escapeHtml(item.name)}">+</button></div>`
+      : `<button type="button" class="add-btn" data-inc="${item.id}" aria-label="Add ${escapeHtml(item.name)}">+</button>`;
+    const badge = soldOut ? '<span class="sold-badge">Sold out</span>'
+      : item.stock <= 3 ? `<span class="left-badge">Only ${item.stock} left</span>` : '';
+    return `<article class="item-card${qty ? ' in-cart' : ''}${soldOut ? ' sold-out' : ''}" data-item="${item.id}">
+      ${badge}
+      <img src="${escapeHtml(item.image)}" alt="" loading="lazy" onerror="this.style.visibility='hidden'" />
+      <div class="item-body">
+        <span class="item-name">${escapeHtml(item.name)}</span>
+        <span class="item-desc">${escapeHtml(item.description)}</span>
+        <div class="item-foot"><span class="item-price">${money(item.price)}</span>${control}</div>
+      </div>
+    </article>`;
+  }
+
+  function refreshItem(id) {
+    const item = state.menu.find((m) => m.id === id);
+    const card = document.querySelector(`.item-card[data-item="${id}"]`);
+    if (item && card) card.outerHTML = renderItem(item);
+  }
+
+  function changeQty(id, delta) {
+    const item = state.menu.find((m) => m.id === id);
+    if (!item) return;
+    const current = state.cart.get(id) || 0;
+    const limit = Math.min(MAX_PER_ITEM, item.stock);
+    const next = Math.max(0, Math.min(limit, current + delta));
+    if (delta > 0 && next === current) {
+      toast(item.stock <= current ? `Sorry, only ${item.stock} ${item.name} left.` : `You can order up to ${MAX_PER_ITEM} at a time.`);
+      return;
+    }
+    if (next === 0) state.cart.delete(id); else state.cart.set(id, next);
+    if (state.current === 'menu') refreshItem(id);
+    if (state.current === 'review') renderReview();
+    renderCartBar();
+  }
+
+  function cartTotals() {
+    let count = 0;
+    let total = 0;
+    for (const [id, qty] of state.cart) {
+      const item = state.menu.find((m) => m.id === id);
+      if (!item) continue;
+      count += qty;
+      total += item.price * qty;
+    }
+    return { count, total };
+  }
+
+  function renderCartBar() {
+    const { count, total } = cartTotals();
+    $('cart-bar').hidden = count === 0;
+    $('cart-count').textContent = `${count} item${count === 1 ? '' : 's'}`;
+    $('cart-total').textContent = money(total);
+  }
+
+  // ---------- Review ----------
+  function renderReview() {
+    const lines = [...state.cart].map(([id, qty]) => ({ item: state.menu.find((m) => m.id === id), qty })).filter((l) => l.item);
+    if (!lines.length) { show('menu'); renderMenu(); return; }
+    $('review-dining').textContent = diningLabel(state.dining);
+    $('review-lines').innerHTML = lines.map(({ item, qty }) => `
+      <li class="review-line">
+        <img src="${escapeHtml(item.image)}" alt="" onerror="this.style.visibility='hidden'" />
+        <div><strong>${escapeHtml(item.name)}</strong><span class="line-price">${money(item.price)} each · ${money(item.price * qty)}</span></div>
+        <div class="stepper"><button type="button" data-dec="${item.id}" aria-label="One less">&minus;</button><span>${qty}</span><button type="button" data-inc="${item.id}" aria-label="One more">+</button></div>
+      </li>`).join('');
+    $('review-total').textContent = money(cartTotals().total);
+  }
+
+  async function placeOrder(event) {
+    event.preventDefault();
+    if (state.placing) return;
+    const form = $('checkout-form');
+    const errorEl = form.querySelector('.form-error');
+    const name = $('customer-name').value.replace(/\s+/g, ' ').trim();
+    if (name.length < 2) { errorEl.textContent = 'Please enter your name so we can call you.'; $('customer-name').focus(); return; }
+    errorEl.textContent = '';
+    state.placing = true;
+    $('place-order').disabled = true;
+    $('place-order').textContent = 'Sending to the kitchen…';
+    try {
+      const { order } = await api('/api/kiosk/orders', {
+        method: 'POST',
+        body: {
+          customerName: name,
+          dining: state.dining,
+          items: [...state.cart].map(([id, quantity]) => ({ id, quantity }))
+        }
+      });
+      $('done-number').textContent = `#${order.id}`;
+      $('done-name').textContent = `Thank you, ${order.customer_name}!`;
+      $('done-total').textContent = money(order.total);
+      show('done');
+      startDoneCountdown();
+      loadMenu();
+    } catch (error) {
+      if (error.status === 401) { await checkStatus(); return; }
+      errorEl.textContent = error.message;
+      if (error.status === 409) loadMenu().then(() => state.current === 'review' && renderReview());
+    } finally {
+      state.placing = false;
+      $('place-order').disabled = false;
+      $('place-order').textContent = 'Place order';
+    }
+  }
+
+  // ---------- Flow ----------
+  function resetOrder() {
+    state.cart.clear();
+    state.dining = null;
+    $('customer-name').value = '';
+    $('checkout-form').querySelector('.form-error').textContent = '';
+    clearInterval(doneCountdown);
+    $('idle-overlay').hidden = true;
+    show('welcome');
+    loadMenu();
+  }
+
+  function startOrder(dining) {
+    state.dining = dining;
+    $('dining-pill').textContent = `${diningLabel(dining)} · change`;
+    show('menu');
+    renderMenu();
+    renderCartBar();
+    $('menu-main').scrollTop = 0;
+  }
+
+  function startDoneCountdown() {
+    let left = DONE_RESET_SECONDS;
+    $('done-countdown').textContent = left;
+    clearInterval(doneCountdown);
+    doneCountdown = setInterval(() => {
+      left -= 1;
+      $('done-countdown').textContent = left;
+      if (left <= 0) resetOrder();
+    }, 1000);
+  }
+
+  // ---------- Idle reset ----------
+  function armIdle() {
+    clearTimeout(idleTimer);
+    if (state.current !== 'menu' && state.current !== 'review') return;
+    idleTimer = setTimeout(showIdleWarning, IDLE_WARNING_MS);
+  }
+  function disarmIdle() { clearTimeout(idleTimer); clearInterval(idleCountdown); $('idle-overlay').hidden = true; }
+  function showIdleWarning() {
+    let left = IDLE_GRACE_SECONDS;
+    $('idle-countdown').textContent = left;
+    $('idle-overlay').hidden = false;
+    clearInterval(idleCountdown);
+    idleCountdown = setInterval(() => {
+      left -= 1;
+      $('idle-countdown').textContent = left;
+      if (left <= 0) { clearInterval(idleCountdown); resetOrder(); }
+    }, 1000);
+  }
+  ['pointerdown', 'keydown', 'scroll'].forEach((type) => document.addEventListener(type, () => {
+    if ($('idle-overlay').hidden) armIdle();
+  }, { passive: true, capture: true }));
+
+  // ---------- Staff exit: hold the K logo for 3 seconds ----------
+  let holdTimer = null;
+  document.addEventListener('pointerdown', (event) => {
+    if (!event.target.closest('[data-exit-hold]')) return;
+    holdTimer = setTimeout(() => {
+      $('exit-form').reset();
+      $('exit-form').querySelector('.form-error').textContent = '';
+      $('exit-overlay').hidden = false;
+    }, 3000);
+  });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach((type) => document.addEventListener(type, () => clearTimeout(holdTimer)));
+
+  // ---------- Setup ----------
+  async function checkStatus() {
+    try {
+      const { active } = await api('/api/kiosk/status');
+      if (active) { resetOrder(); clearInterval(menuTimer); menuTimer = setInterval(loadMenu, MENU_REFRESH_MS); }
+      else { show('setup'); }
+    } catch {
+      show('setup');
+      $('setup-form').querySelector('.form-error').textContent = 'Cannot reach the server. Check the internet connection.';
+    }
+  }
+
+  async function submitCredentials(form, url) {
+    const errorEl = form.querySelector('.form-error');
+    errorEl.textContent = '';
+    const data = Object.fromEntries(new FormData(form));
+    const button = form.querySelector('button[type="submit"]');
+    button.disabled = true;
+    try {
+      const result = await api(url, { method: 'POST', body: { username: data.username, password: data.password } });
+      form.reset();
+      return result;
+    } catch (error) {
+      errorEl.textContent = error.message;
+      return null;
+    } finally {
+      button.disabled = false;
+    }
+  }
+
+  // ---------- Events ----------
+  document.addEventListener('click', (event) => {
+    const inc = event.target.closest('[data-inc]');
+    const dec = event.target.closest('[data-dec]');
+    const cat = event.target.closest('.category-btn');
+    const dining = event.target.closest('[data-dining]');
+    if (inc) changeQty(Number(inc.dataset.inc), 1);
+    else if (dec) changeQty(Number(dec.dataset.dec), -1);
+    else if (cat) {
+      document.querySelectorAll('.category-btn').forEach((b) => b.classList.toggle('is-active', b === cat));
+      const section = $(`cat-${cat.dataset.cat}`);
+      if (section) $('menu-main').scrollTo({ top: section.offsetTop - $('menu-main').offsetTop - 6, behavior: 'smooth' });
+    } else if (dining) startOrder(dining.dataset.dining);
+  });
+
+  // Highlight the category being looked at while scrolling.
+  $('menu-main').addEventListener('scroll', () => {
+    const main = $('menu-main');
+    let active = null;
+    main.querySelectorAll('.menu-section').forEach((section) => {
+      if (section.offsetTop - main.offsetTop - main.scrollTop < 120) active = section.dataset.cat;
+    });
+    if (active !== null) document.querySelectorAll('.category-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.cat === active));
+  }, { passive: true });
+
+  $('dining-pill').addEventListener('click', () => {
+    state.dining = state.dining === 'eat-in' ? 'takeaway' : 'eat-in';
+    $('dining-pill').textContent = `${diningLabel(state.dining)} · change`;
+    toast(`Changed to ${diningLabel(state.dining).toLowerCase()}`);
+  });
+  $('start-over').addEventListener('click', resetOrder);
+  $('view-order').addEventListener('click', () => { show('review'); renderReview(); });
+  $('back-to-menu').addEventListener('click', () => { show('menu'); renderMenu(); });
+  $('checkout-form').addEventListener('submit', placeOrder);
+  $('done-new').addEventListener('click', resetOrder);
+  $('idle-continue').addEventListener('click', () => { clearInterval(idleCountdown); $('idle-overlay').hidden = true; armIdle(); });
+  $('idle-reset').addEventListener('click', resetOrder);
+  $('exit-cancel').addEventListener('click', () => { $('exit-overlay').hidden = true; });
+
+  $('setup-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (await submitCredentials(event.target, '/api/kiosk/activate')) checkStatus();
+  });
+  $('exit-form').addEventListener('submit', async (event) => {
+    event.preventDefault();
+    if (await submitCredentials(event.target, '/api/kiosk/deactivate')) {
+      $('exit-overlay').hidden = true;
+      clearInterval(menuTimer);
+      show('setup');
+    }
+  });
+
+  // Keep the screen from zooming on double tap / pinch on tablets.
+  document.addEventListener('gesturestart', (event) => event.preventDefault());
+  document.addEventListener('contextmenu', (event) => { if (!event.target.closest('input')) event.preventDefault(); });
+
+  checkStatus();
+})();

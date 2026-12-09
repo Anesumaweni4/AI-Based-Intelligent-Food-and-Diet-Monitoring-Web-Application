@@ -2750,6 +2750,279 @@ app.get('/api/orders', requireAdminApi, async (req, res) => {
   }
 });
 
+// ---------------------------------------------------------------------------
+// Shared order helpers (student app and self-order kiosk)
+// ---------------------------------------------------------------------------
+// Checks the requested items against today's menu and prices them from the
+// database (never from the browser). Returns { lines, totalCents } or { error }.
+async function priceOrderLines(items) {
+  if (!Array.isArray(items) || items.length === 0) {
+    return { error: 'Please select at least one item.' };
+  }
+  const today = getCurrentMenuDay();
+  const menuItems = await all(
+    `SELECT mi.id, mi.name, mi.price
+     FROM menu_items mi
+     JOIN menu_schedule ms ON ms.menu_item_id = mi.id
+     WHERE ms.day_of_week = ?`,
+    [today.dayOfWeek]
+  );
+  const menuMap = new Map(menuItems.map((item) => [Number(item.id), item]));
+  let totalCents = 0;
+  const linesById = new Map();
+
+  for (const item of items) {
+    const menuItem = menuMap.get(Number(item && item.id));
+    if (!menuItem) {
+      return { error: `Menu item ${item && item.id} is not available.` };
+    }
+    const quantity = Number(item.quantity);
+    if (!Number.isSafeInteger(quantity) || quantity <= 0) {
+      return { error: 'Each item must have a quantity greater than zero.' };
+    }
+    const key = Number(menuItem.id);
+    const combinedQuantity = (linesById.get(key)?.quantity || 0) + quantity;
+    if (!Number.isSafeInteger(combinedQuantity)) {
+      return { error: 'The requested meal quantity is invalid.' };
+    }
+    if (combinedQuantity > MAX_PLATES_PER_ITEM) {
+      return { error: `You can order up to ${MAX_PLATES_PER_ITEM} plates of ${menuItem.name} at a time.` };
+    }
+    const unitPriceCents = Math.round(Number(menuItem.price) * 100);
+    if (!Number.isSafeInteger(unitPriceCents) || unitPriceCents < 0 || !Number.isSafeInteger(unitPriceCents * quantity)) {
+      return { error: 'The order total is invalid.' };
+    }
+    totalCents += unitPriceCents * quantity;
+    linesById.set(key, { menu_item_id: menuItem.id, quantity: combinedQuantity, unit_price: menuItem.price });
+  }
+  if (!Number.isSafeInteger(totalCents)) {
+    return { error: 'The order total is invalid.' };
+  }
+  return { lines: Array.from(linesById.values()), totalCents };
+}
+
+// Takes the plates out of stock and saves the order lines, inside the order's
+// transaction. Throws a 409 error if a meal has run out.
+async function reserveOrderLines(transaction, orderId, lines, createdBy) {
+  for (const line of lines) {
+    const stockUpdate = await transaction.run(
+      `UPDATE menu_items
+       SET stock_quantity = stock_quantity - ?
+       WHERE id = ? AND stock_quantity >= ?`,
+      [line.quantity, line.menu_item_id, line.quantity]
+    );
+    if (stockUpdate.changes !== 1) {
+      const meal = await transaction.get('SELECT name, stock_quantity FROM menu_items WHERE id = ?', [line.menu_item_id]);
+      const message = !meal || Number(meal.stock_quantity) === 0
+        ? `Sorry, ${meal?.name || 'this meal'} is sold out. Please choose another meal.`
+        : Number(meal.stock_quantity) === 1
+          ? `Sorry, only 1 plate of ${meal.name} is available. Please reduce the quantity or choose another meal.`
+          : `Sorry, only ${Number(meal.stock_quantity)} plates of ${meal.name} are available. Please reduce the quantity or choose another meal.`;
+      const error = new Error(message);
+      error.statusCode = 409;
+      throw error;
+    }
+    await transaction.run(
+      `INSERT INTO stock_movements (menu_item_id, quantity_change, type, order_id, created_by)
+       VALUES (?, ?, 'order', ?, ?)`,
+      [line.menu_item_id, -line.quantity, orderId, createdBy]
+    );
+    await transaction.run(
+      'INSERT INTO order_items (order_id, menu_item_id, quantity, unit_price) VALUES (?, ?, ?, ?)',
+      [orderId, line.menu_item_id, line.quantity, line.unit_price]
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Self-order kiosk: a tablet in the kitchen where walk-in customers without an
+// account order and pay at the counter. An administrator turns a tablet into a
+// kiosk once (its own long-lived device cookie, no admin session is left on
+// it). "Sign out all kiosks" in the admin page invalidates every kiosk cookie.
+// ---------------------------------------------------------------------------
+const KIOSK_COOKIE = 'foodieKioskDevice';
+const KIOSK_DEVICE_DURATION_MS = 365 * 24 * 60 * 60 * 1000;
+const MAX_ACTIVE_KIOSK_ORDERS = positiveIntFromEnv('MAX_ACTIVE_KIOSK_ORDERS', 20);
+const MAX_KIOSK_ORDERS_PER_10_MINUTES = positiveIntFromEnv('MAX_KIOSK_ORDERS_PER_10_MINUTES', 40);
+
+async function getKioskVersion() {
+  const row = await get('SELECT setting_value FROM app_settings WHERE setting_key = ?', ['kiosk_version']);
+  return row ? String(row.setting_value) : '1';
+}
+
+function signKioskToken(payloadObject) {
+  const payload = Buffer.from(JSON.stringify(payloadObject)).toString('base64url');
+  const signature = crypto.createHmac('sha256', SESSION_SECRET).update(`kiosk.${payload}`).digest('base64url');
+  return `${payload}.${signature}`;
+}
+
+async function getKioskDevice(req) {
+  const token = getCookie(req, KIOSK_COOKIE);
+  if (!token) return null;
+  const [payload, providedSignature, extra] = token.split('.');
+  if (!payload || !providedSignature || extra !== undefined) return null;
+  const expected = crypto.createHmac('sha256', SESSION_SECRET).update(`kiosk.${payload}`).digest();
+  const actual = Buffer.from(providedSignature, 'base64url');
+  if (actual.length !== expected.length || !crypto.timingSafeEqual(actual, expected)) return null;
+  let data;
+  try {
+    data = JSON.parse(Buffer.from(payload, 'base64url').toString('utf8'));
+  } catch {
+    return null;
+  }
+  if (!data || !data.deviceId || Number(data.expiresAt) < Date.now()) return null;
+  if (String(data.version) !== await getKioskVersion()) return null;
+  return data;
+}
+
+async function requireKioskApi(req, res, next) {
+  try {
+    const device = await getKioskDevice(req);
+    if (!device) {
+      return res.status(401).json({ message: 'This tablet is not set up as a kiosk. Ask the kitchen manager.' });
+    }
+    req.kioskDevice = device;
+    next();
+  } catch (error) {
+    console.error('Error verifying kiosk device:', error);
+    res.status(500).json({ message: 'Unable to check this kiosk right now.' });
+  }
+}
+
+// Confirms an administrator's username and password without signing them in,
+// using the same lockout as the normal login.
+async function confirmAdminCredentials(req, res) {
+  const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
+  if (!username || !password) {
+    res.status(400).json({ message: 'Enter the administrator username and password.' });
+    return null;
+  }
+  const blockedMinutes = loginBlockedFor(req.ip, username);
+  if (blockedMinutes) {
+    res.status(429).json({ message: `Too many wrong passwords. Please wait ${blockedMinutes} minute${blockedMinutes === 1 ? '' : 's'} and try again.` });
+    return null;
+  }
+  const user = await get('SELECT * FROM users WHERE username = ?', [username]);
+  if (!user || user.role !== 'admin' || !await verifyPassword(password, user.password)) {
+    recordLoginFailure(req.ip, username);
+    res.status(401).json({ message: 'Only an administrator can do this. Check the username and password.' });
+    return null;
+  }
+  clearLoginFailures(username);
+  return user;
+}
+
+app.get('/api/kiosk/status', async (req, res) => {
+  try {
+    res.json({ active: Boolean(await getKioskDevice(req)) });
+  } catch (error) {
+    console.error('Error checking kiosk status:', error);
+    res.status(500).json({ message: 'Unable to check this kiosk right now.' });
+  }
+});
+
+app.post('/api/kiosk/activate', async (req, res) => {
+  try {
+    const admin = await confirmAdminCredentials(req, res);
+    if (!admin) return;
+    const token = signKioskToken({
+      deviceId: crypto.randomBytes(8).toString('hex'),
+      version: await getKioskVersion(),
+      activatedBy: Number(admin.id),
+      expiresAt: Date.now() + KIOSK_DEVICE_DURATION_MS
+    });
+    res.cookie(KIOSK_COOKIE, token, {
+      httpOnly: true,
+      sameSite: 'strict',
+      secure: process.env.NODE_ENV === 'production',
+      path: '/',
+      maxAge: KIOSK_DEVICE_DURATION_MS
+    });
+    // A public tablet must never stay signed in as staff.
+    clearAdminSessionCookie(req, res);
+    clearAccountSessionCookie(req, res);
+    res.json({ message: 'This tablet is now a self-order kiosk.' });
+  } catch (error) {
+    console.error('Error activating kiosk:', error);
+    res.status(500).json({ message: 'Unable to set up the kiosk right now.' });
+  }
+});
+
+app.post('/api/kiosk/deactivate', async (req, res) => {
+  try {
+    const admin = await confirmAdminCredentials(req, res);
+    if (!admin) return;
+    res.clearCookie(KIOSK_COOKIE, { httpOnly: true, sameSite: 'strict', secure: process.env.NODE_ENV === 'production', path: '/' });
+    res.json({ message: 'Kiosk mode is off on this tablet.' });
+  } catch (error) {
+    console.error('Error deactivating kiosk:', error);
+    res.status(500).json({ message: 'Unable to turn off the kiosk right now.' });
+  }
+});
+
+app.post('/api/admin/kiosk/sign-out-all', requireAdminApi, async (req, res) => {
+  try {
+    const next = String(Number(await getKioskVersion()) + 1 || Date.now());
+    await withTransaction(async (transaction) => {
+      await transaction.run('DELETE FROM app_settings WHERE setting_key = ?', ['kiosk_version']);
+      await transaction.run('INSERT INTO app_settings (setting_key, setting_value) VALUES (?, ?)', ['kiosk_version', next]);
+    });
+    res.json({ message: 'Every kiosk tablet has been signed out. Set each one up again to use it.' });
+  } catch (error) {
+    console.error('Error signing out kiosks:', error);
+    res.status(500).json({ message: 'Unable to sign out the kiosks right now.' });
+  }
+});
+
+app.post('/api/kiosk/orders', requireKioskApi, async (req, res) => {
+  try {
+    const name = typeof req.body.customerName === 'string' ? req.body.customerName.replace(/\s+/g, ' ').trim() : '';
+    if (name.length < 2 || name.length > 40) {
+      return res.status(400).json({ message: 'Please enter your name (2 to 40 letters) so we can call you.' });
+    }
+    const dining = req.body.dining === 'eat-in' ? 'Eat in' : req.body.dining === 'takeaway' ? 'Takeaway' : null;
+    if (!dining) {
+      return res.status(400).json({ message: 'Choose eat in or takeaway.' });
+    }
+    const priced = await priceOrderLines(req.body.items);
+    if (priced.error) {
+      return res.status(400).json({ message: priced.error });
+    }
+    const rateKey = `kiosk:${req.kioskDevice.deviceId}`;
+    if (recentOrdersFor(rateKey).length >= MAX_KIOSK_ORDERS_PER_10_MINUTES) {
+      return res.status(429).json({ message: 'The kitchen is very busy. Please order at the counter.' });
+    }
+    const order = await withTransaction(async (transaction) => {
+      const active = await transaction.get(
+        `SELECT COUNT(*) AS count FROM orders
+         WHERE order_source = 'kiosk' AND status IN ('Pending', 'Preparing', 'Ready for Pickup')`
+      );
+      if (Number(active.count) >= MAX_ACTIVE_KIOSK_ORDERS) {
+        const error = new Error('The kitchen is very busy. Please order at the counter.');
+        error.statusCode = 429;
+        throw error;
+      }
+      const created = await transaction.run(
+        `INSERT INTO orders (user_id, customer_name, phone, address, note, total, payment_method, status,
+                             order_type, delivery_fee, order_source)
+         VALUES (NULL, ?, '', 'Pickup', ?, ?, 'cash', 'Pending', 'pickup', 0, 'kiosk')`,
+        [name, `Kiosk · ${dining}`, (priced.totalCents / 100).toFixed(2)]
+      );
+      await reserveOrderLines(transaction, created.id, priced.lines, null);
+      return transaction.get('SELECT id, customer_name, note, total, status, created_at FROM orders WHERE id = ?', [created.id]);
+    });
+    recordPlacedOrder(rateKey);
+    res.status(201).json({ message: 'Order placed.', order });
+  } catch (error) {
+    if (error.statusCode) {
+      return res.status(error.statusCode).json({ message: error.message });
+    }
+    console.error('Error creating kiosk order:', error);
+    res.status(500).json({ message: 'Sorry, the order could not be placed. Please try again or order at the counter.' });
+  }
+});
+
 app.post('/api/orders', requireStudentApi, async (req, res) => {
   try {
     const { phone, address, note, items, orderType, paymentMethod, deliveryLat, deliveryLng } = req.body;
@@ -2785,55 +3058,12 @@ app.post('/api/orders', requireStudentApi, async (req, res) => {
     const finalAddress = isDelivery ? String(address).trim() : 'Pickup';
     const deliveryFeeCents = isDelivery ? delivery.DELIVERY_FEE_CENTS : 0;
 
-    const today = getCurrentMenuDay();
-    const menuItems = await all(
-      `SELECT mi.id, mi.name, mi.description, mi.price, mi.category, mi.image, mi.stock_quantity
-       FROM menu_items mi
-       JOIN menu_schedule ms ON ms.menu_item_id = mi.id
-       WHERE ms.day_of_week = ?`,
-      [today.dayOfWeek]
-    );
-    const menuMap = new Map(menuItems.map(item => [Number(item.id), item]));
-
-    let totalCents = deliveryFeeCents;
-    const orderItemsById = new Map();
-
-    for (const item of items) {
-      const menuItem = menuMap.get(Number(item.id));
-      if (!menuItem) {
-        return res.status(400).json({ message: `Menu item ${item.id} is not available.` });
-      }
-
-      const quantity = Number(item.quantity);
-      if (!Number.isSafeInteger(quantity) || quantity <= 0) {
-        return res.status(400).json({ message: 'Each item must have a quantity greater than zero.' });
-      }
-
-      const itemKey = Number(menuItem.id);
-      const combinedQuantity = (orderItemsById.get(itemKey)?.quantity || 0) + quantity;
-      if (!Number.isSafeInteger(combinedQuantity)) {
-        return res.status(400).json({ message: 'The requested meal quantity is invalid.' });
-      }
-      if (combinedQuantity > MAX_PLATES_PER_ITEM) {
-        return res.status(400).json({
-          message: `You can order up to ${MAX_PLATES_PER_ITEM} plates of ${menuItem.name} at a time.`
-        });
-      }
-
-      const unitPriceCents = Math.round(Number(menuItem.price) * 100);
-      if (!Number.isSafeInteger(unitPriceCents) || unitPriceCents < 0 ||
-          !Number.isSafeInteger(unitPriceCents * quantity)) {
-        return res.status(400).json({ message: 'The order total is invalid.' });
-      }
-      totalCents += unitPriceCents * quantity;
-      orderItemsById.set(itemKey, {
-        menu_item_id: menuItem.id,
-        quantity: combinedQuantity,
-        unit_price: menuItem.price,
-      });
+    const priced = await priceOrderLines(items);
+    if (priced.error) {
+      return res.status(400).json({ message: priced.error });
     }
-
-    const orderItems = Array.from(orderItemsById.values());
+    const orderItems = priced.lines;
+    const totalCents = deliveryFeeCents + priced.totalCents;
 
     if (!Number.isSafeInteger(totalCents)) {
       return res.status(400).json({ message: 'The order total is invalid.' });
@@ -2890,37 +3120,7 @@ app.post('/api/orders', requireStudentApi, async (req, res) => {
           longitude
         ]
       );
-      for (const orderItem of orderItems) {
-        const stockUpdate = await transaction.run(
-          `UPDATE menu_items
-           SET stock_quantity = stock_quantity - ?
-           WHERE id = ? AND stock_quantity >= ?`,
-          [orderItem.quantity, orderItem.menu_item_id, orderItem.quantity]
-        );
-        if (stockUpdate.changes !== 1) {
-          const meal = await transaction.get(
-            'SELECT name, stock_quantity FROM menu_items WHERE id = ?',
-            [orderItem.menu_item_id]
-          );
-          const message = !meal || Number(meal.stock_quantity) === 0
-            ? `Sorry, ${meal?.name || 'this meal'} is sold out. Please choose another meal.`
-            : Number(meal.stock_quantity) === 1
-              ? `Sorry, only 1 plate of ${meal.name} is available. Please reduce the quantity or choose another meal.`
-              : `Sorry, only ${Number(meal.stock_quantity)} plates of ${meal.name} are available. Please reduce the quantity or choose another meal.`;
-          const error = new Error(message);
-          error.statusCode = 409;
-          throw error;
-        }
-        await transaction.run(
-          `INSERT INTO stock_movements (menu_item_id, quantity_change, type, order_id, created_by)
-           VALUES (?, ?, 'order', ?, ?)`,
-          [orderItem.menu_item_id, -orderItem.quantity, orderResult.id, req.accountUser.id]
-        );
-        await transaction.run(
-          'INSERT INTO order_items (order_id, menu_item_id, quantity, unit_price) VALUES (?, ?, ?, ?)',
-          [orderResult.id, orderItem.menu_item_id, orderItem.quantity, orderItem.unit_price]
-        );
-      }
+      await reserveOrderLines(transaction, orderResult.id, orderItems, req.accountUser.id);
       if (paymentMethod === 'credit') {
         const debit = await transaction.run(
           `UPDATE users
