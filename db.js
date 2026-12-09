@@ -1494,6 +1494,26 @@ async function initializeDatabase({ seedData = true, requireEmpty = false } = {}
     }
   }
 
+  // Indexes for the pages that refresh every few seconds (kitchen screen,
+  // admin orders, student order tracking) so they stay fast as orders grow.
+  const orderIndexes = [
+    ['idx_order_items_order', 'order_items (order_id)'],
+    ['idx_orders_created', 'orders (created_at)'],
+    ['idx_orders_user', 'orders (user_id)'],
+    ['idx_orders_status', 'orders (status)']
+  ];
+  for (const [name, target] of orderIndexes) {
+    if (mode === 'mysql') {
+      try {
+        await run(`CREATE INDEX ${name} ON ${target}`);
+      } catch (error) {
+        if (error.code !== 'ER_DUP_KEYNAME') throw error;
+      }
+    } else {
+      await run(`CREATE INDEX IF NOT EXISTS ${name} ON ${target}`);
+    }
+  }
+
   const adminUser = await get('SELECT * FROM users WHERE username = ?', ['admin']);
   const configuredAdminPassword = process.env.ADMIN_PASSWORD;
   if (configuredAdminPassword && configuredAdminPassword.length < 16) {

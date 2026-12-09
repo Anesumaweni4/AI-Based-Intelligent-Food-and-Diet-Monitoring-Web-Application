@@ -460,20 +460,6 @@ function getCurrentRevenueDayRange() {
   };
 }
 
-function getLocalDayRange(daysBeforeToday = 0) {
-  const start = new Date();
-  start.setHours(0, 0, 0, 0);
-  start.setDate(start.getDate() - daysBeforeToday);
-  const end = new Date(start);
-  end.setDate(end.getDate() + 1);
-  const toDatabaseTimestamp = (date) => {
-    const pad = (value) => String(value).padStart(2, '0');
-    return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())} ` +
-      `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
-  };
-  return { start: toDatabaseTimestamp(start), end: toDatabaseTimestamp(end) };
-}
-
 function getBillingPeriodRange(period) {
   if (typeof period !== 'string' || !/^\d{4}-(0[1-9]|1[0-2])$/.test(period)) {
     return null;
@@ -491,16 +477,6 @@ function getBillingPeriodRange(period) {
     end: `${nextMonth}-01 00:00:00`,
     isClosed: period < currentPeriod
   };
-}
-
-function sumDietNutrition(meals) {
-  return meals.reduce((totals, meal) => {
-    const servings = Number(meal.servings);
-    for (const field of ['calories', 'protein', 'carbohydrates', 'fat', 'fiber']) {
-      totals[field] += Number(meal[field]) * servings;
-    }
-    return totals;
-  }, { calories: 0, protein: 0, carbohydrates: 0, fat: 0, fiber: 0 });
 }
 
 function signAdminSession(user) {
@@ -2740,23 +2716,34 @@ app.put('/api/admin/menu-stock', async (req, res) => {
   }
 });
 
+// Loads the items of many orders in a few queries (not one query per order),
+// so the kitchen screen and admin page stay quick as the order history grows.
+async function attachOrderItems(orders, { withDescription = false } = {}) {
+  const itemsByOrderId = new Map();
+  const ids = orders.map((order) => order.id);
+  for (let start = 0; start < ids.length; start += 500) {
+    const chunk = ids.slice(start, start + 500);
+    const rows = await all(
+      `SELECT oi.*, mi.name AS item_name${withDescription ? ', mi.description' : ''}
+       FROM order_items oi
+       JOIN menu_items mi ON mi.id = oi.menu_item_id
+       WHERE oi.order_id IN (${chunk.map(() => '?').join(', ')})
+       ORDER BY oi.id`,
+      chunk
+    );
+    for (const row of rows) {
+      const key = String(row.order_id);
+      if (!itemsByOrderId.has(key)) itemsByOrderId.set(key, []);
+      itemsByOrderId.get(key).push(row);
+    }
+  }
+  return orders.map((order) => ({ ...order, items: itemsByOrderId.get(String(order.id)) || [] }));
+}
+
 app.get('/api/orders', requireAdminApi, async (req, res) => {
   try {
-    const orders = await all('SELECT * FROM orders ORDER BY created_at DESC');
-    const results = [];
-
-    for (const order of orders) {
-      const items = await all(
-        `SELECT oi.*, mi.name AS item_name, mi.description
-         FROM order_items oi
-         JOIN menu_items mi ON mi.id = oi.menu_item_id
-         WHERE oi.order_id = ?`,
-        [order.id]
-      );
-      results.push({ ...order, items });
-    }
-
-    res.json(results);
+    const orders = await all('SELECT * FROM orders ORDER BY created_at DESC, id DESC');
+    res.json(await attachOrderItems(orders, { withDescription: true }));
   } catch (error) {
     console.error('Error fetching orders:', error);
     res.status(500).json({ message: 'Failed to load orders' });
@@ -3210,22 +3197,9 @@ app.get('/api/delivery/config', (req, res) => {
 
 app.get('/api/restaurant/orders', requireCashierOrAdminApi, async (req, res) => {
   try {
-    const orders = await all('SELECT * FROM orders ORDER BY created_at DESC');
-    const result = [];
-
-    for (const order of orders) {
-      const items = await all(
-        `SELECT oi.*, mi.name AS item_name
-         FROM order_items oi
-         JOIN menu_items mi ON mi.id = oi.menu_item_id
-         WHERE oi.order_id = ?`,
-        [order.id]
-      );
-      if (req.accountUser.role !== 'admin') delete order.delivery_code;
-      result.push({ ...order, items });
-    }
-
-    res.json(result);
+    const orders = await all('SELECT * FROM orders ORDER BY created_at DESC, id DESC');
+    if (req.accountUser.role !== 'admin') orders.forEach((order) => { delete order.delivery_code; });
+    res.json(await attachOrderItems(orders));
   } catch (error) {
     console.error('Error fetching restaurant orders:', error);
     res.status(500).json({ message: 'unable to load restaurant orders' });
@@ -3258,30 +3232,6 @@ app.post('/api/admin/deliveries/:id/rider', async (req, res) => {
     if (error.statusCode) return res.status(error.statusCode).json({ message: error.message });
     console.error('Error assigning a rider:', error);
     res.status(500).json({ message: 'Unable to assign the rider.' });
-  }
-});
-
-app.get('/api/delivery/orders', requireCashierOrAdminApi, async (req, res) => {
-  try {
-    const orders = await all("SELECT * FROM orders WHERE order_type = 'delivery' AND status IN ('Preparing', 'Ready for Pickup', 'Out for Delivery', 'Delivered') ORDER BY created_at DESC");
-    const result = [];
-
-    for (const order of orders) {
-      const items = await all(
-        `SELECT oi.*, mi.name AS item_name
-         FROM order_items oi
-         JOIN menu_items mi ON mi.id = oi.menu_item_id
-         WHERE oi.order_id = ?`,
-        [order.id]
-      );
-      if (req.accountUser.role !== 'admin') delete order.delivery_code;
-      result.push({ ...order, items });
-    }
-
-    res.json(result);
-  } catch (error) {
-    console.error('Error fetching delivery orders:', error);
-    res.status(500).json({ message: 'unable to load delivery orders' });
   }
 });
 
