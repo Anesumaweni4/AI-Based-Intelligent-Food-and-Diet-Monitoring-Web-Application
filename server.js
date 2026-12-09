@@ -11,10 +11,17 @@ const reminders = require('./reminders');
 const delivery = require('./delivery');
 
 const app = express();
-// On Render, requests arrive through one proxy; trust it so req.ip is the
-// visitor's address (used by the rate limits). Locally nothing is trusted.
-if (process.env.RENDER) app.set('trust proxy', 1);
+app.disable('x-powered-by');
+// Trust the reverse proxy in front of the app so req.ip is the visitor's
+// address (used by the login lockout and rate limits). On a VPS behind Nginx
+// set TRUST_PROXY=loopback; on Render one proxy hop is trusted automatically.
+// Locally nothing is trusted.
+const TRUST_PROXY = String(process.env.TRUST_PROXY || '').trim();
+if (TRUST_PROXY) app.set('trust proxy', /^\d+$/.test(TRUST_PROXY) ? Number(TRUST_PROXY) : TRUST_PROXY);
+else if (process.env.RENDER) app.set('trust proxy', 1);
 const PORT = process.env.PORT || 3000;
+// On a VPS set HOST=127.0.0.1 so only Nginx can reach the app directly.
+const HOST = String(process.env.HOST || '').trim() || '0.0.0.0';
 const WEEKDAY_NAMES = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 const ADMIN_SESSION_COOKIE = 'foodieAdminSession';
 const ACCOUNT_SESSION_COOKIE = 'foodieAccountSession';
@@ -31,6 +38,16 @@ const MAX_CLIENT_FEEDBACK_PHOTO_SIZE = 5 * 1024 * 1024;
 
 if (SESSION_SECRET.length < 32) {
   throw new Error('SESSION_SECRET must be at least 32 characters long.');
+}
+// Production safety checks: without a fixed secret every restart would log
+// everyone out, and without HTTPS location, push reminders and secure cookies fail.
+if (process.env.NODE_ENV === 'production') {
+  if (!process.env.SESSION_SECRET) {
+    throw new Error('SESSION_SECRET must be set in production so sessions survive restarts.');
+  }
+  if (!process.env.RENDER && !/^https:\/\//i.test(String(process.env.APP_BASE_URL || ''))) {
+    throw new Error('APP_BASE_URL must be set to the https:// address of the site in production.');
+  }
 }
 
 function normalizeEmail(value) {
@@ -885,6 +902,14 @@ app.post('/api/auth/register', async (req, res) => {
     if (!isValidEmail(email)) {
       return res.status(400).json({ message: 'Enter a valid email address.' });
     }
+    if (typeof password !== 'string' || password.length < 8 || password.length > 256) {
+      return res.status(400).json({ message: 'Choose a password of at least 8 characters.' });
+    }
+    // Diet records are health data (Cyber and Data Protection Act), so students
+    // must agree to the privacy notice before an account is created.
+    if (req.body.acceptPrivacy !== true) {
+      return res.status(400).json({ message: 'Please read and accept the privacy notice to create an account.' });
+    }
 
     const bodyProfile = parseBodyProfile(req.body);
     if (bodyProfile.error) {
@@ -901,7 +926,7 @@ app.post('/api/auth/register', async (req, res) => {
     }
 
     const user = await run(
-      'INSERT INTO users (full_name, username, password, role, email, age, weight, height, sex) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO users (full_name, username, password, role, email, age, weight, height, sex, privacy_accepted_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, CURRENT_TIMESTAMP)',
       [fullName.trim(), username.trim(), await hashPassword(password), 'staff', email, parsedAge, parsedWeight, parsedHeight, sex]
     );
 
@@ -1120,6 +1145,131 @@ app.get('/api/account', requireStudentApi, async (req, res) => {
   } catch (error) {
     console.error('Error loading student account:', error);
     res.status(500).json({ message: 'Unable to load your account balance.' });
+  }
+});
+
+// ---------------------------------------------------------------------------
+// Privacy controls: a student can erase their diet records, or close their
+// account. Both need the student's password. Closing an account removes the
+// diary, reminders and feedback, and strips name, contact and location details
+// from past orders; order totals stay for the kitchen's accounts.
+// ---------------------------------------------------------------------------
+const DIET_DATA_TABLES = [
+  'diet_meal_logs', 'diet_activity_logs', 'diet_step_logs', 'diet_feedback',
+  'diet_health_keys', 'diet_profiles', 'fitbit_connections'
+];
+const ACTIVE_ORDER_STATUSES_SQL = "('Pending', 'Preparing', 'Ready for Pickup', 'Out for Delivery')";
+const dataRequestAttempts = new Map();
+
+function allowDataRequest(key) {
+  const now = Date.now();
+  const windowMs = 15 * 60 * 1000;
+  const recent = (dataRequestAttempts.get(key) || []).filter((timestamp) => now - timestamp < windowMs);
+  if (recent.length >= 5) {
+    dataRequestAttempts.set(key, recent);
+    return false;
+  }
+  recent.push(now);
+  dataRequestAttempts.set(key, recent);
+  return true;
+}
+
+async function confirmStudentPassword(req, res) {
+  if (!allowDataRequest(`${req.ip}:${req.accountUser.id}`)) {
+    res.status(429).json({ message: 'Too many attempts. Please wait 15 minutes and try again.' });
+    return null;
+  }
+  const password = typeof req.body.password === 'string' ? req.body.password : '';
+  const user = await get("SELECT id, password, wallet_balance_cents FROM users WHERE id = ? AND role = 'staff'", [req.accountUser.id]);
+  if (!user || !password || !await verifyPassword(password, user.password)) {
+    res.status(403).json({ message: 'That password is not correct.' });
+    return null;
+  }
+  return user;
+}
+
+app.post('/api/account/delete-diet-data', requireStudentApi, async (req, res) => {
+  try {
+    const user = await confirmStudentPassword(req, res);
+    if (!user) return;
+    await withTransaction(async (transaction) => {
+      for (const table of DIET_DATA_TABLES) {
+        await transaction.run(`DELETE FROM ${table} WHERE user_id = ?`, [user.id]);
+      }
+    });
+    res.json({ message: 'Your food diary, activity, meal ratings and diet settings have been deleted.' });
+  } catch (error) {
+    console.error('Error deleting diet data:', error);
+    res.status(500).json({ message: 'Unable to delete your diet data right now. Please try again later.' });
+  }
+});
+
+app.post('/api/account/delete', requireStudentApi, async (req, res) => {
+  try {
+    const user = await confirmStudentPassword(req, res);
+    if (!user) return;
+
+    const active = await get(
+      `SELECT COUNT(*) AS count FROM orders WHERE user_id = ? AND status IN ${ACTIVE_ORDER_STATUSES_SQL}`,
+      [user.id]
+    );
+    if (Number(active.count) > 0) {
+      return res.status(409).json({ message: 'You still have an order in progress. Close your account after it has been collected or delivered.' });
+    }
+    if (Number(user.wallet_balance_cents) > 0) {
+      return res.status(409).json({ message: 'You still have student credit. Ask the kitchen to refund or use it before closing your account.' });
+    }
+    const monthly = await get(
+      `SELECT COALESCE(ROUND(SUM(o.total * 100)), 0) AS balance_cents
+       FROM orders o
+       WHERE o.user_id = ? AND o.payment_method = 'monthly' AND o.status IN ('Collected', 'Delivered')
+         AND NOT EXISTS (SELECT 1 FROM monthly_invoice_orders mio WHERE mio.order_id = o.id)`,
+      [user.id]
+    );
+    const unpaid = await get(
+      "SELECT COALESCE(SUM(total_cents), 0) AS balance_cents FROM monthly_invoices WHERE user_id = ? AND status = 'unpaid'",
+      [user.id]
+    );
+    if (Number(monthly.balance_cents) + Number(unpaid.balance_cents) > 0) {
+      return res.status(409).json({ message: 'You still owe money on your monthly account. Please settle it with the kitchen first.' });
+    }
+
+    const placeholderPassword = await hashPassword(crypto.randomBytes(32).toString('hex'));
+    const placeholderUsername = `deleted-${user.id}-${crypto.randomBytes(4).toString('hex')}`;
+    await withTransaction(async (transaction) => {
+      for (const table of DIET_DATA_TABLES) {
+        await transaction.run(`DELETE FROM ${table} WHERE user_id = ?`, [user.id]);
+      }
+      for (const table of ['push_subscriptions', 'reminder_settings', 'reminder_log', 'password_reset_tokens']) {
+        await transaction.run(`DELETE FROM ${table} WHERE user_id = ?`, [user.id]);
+      }
+      await transaction.run(
+        'DELETE FROM client_feedback_photos WHERE feedback_id IN (SELECT id FROM client_feedback WHERE user_id = ?)',
+        [user.id]
+      );
+      await transaction.run('DELETE FROM client_feedback WHERE user_id = ?', [user.id]);
+      await transaction.run(
+        `UPDATE orders
+         SET customer_name = 'Deleted student', phone = '', note = NULL,
+             address = CASE WHEN order_type = 'delivery' THEN 'Removed' ELSE address END,
+             delivery_lat = NULL, delivery_lng = NULL, rider_lat = NULL, rider_lng = NULL, delivery_code = NULL
+         WHERE user_id = ?`,
+        [user.id]
+      );
+      await transaction.run(
+        `UPDATE users
+         SET full_name = 'Deleted student', username = ?, email = NULL, password = ?,
+             age = NULL, weight = NULL, height = NULL, sex = NULL, recovery_whatsapp = NULL,
+             privacy_accepted_at = NULL, session_version = session_version + 1
+         WHERE id = ?`,
+        [placeholderUsername, placeholderPassword, user.id]
+      );
+    });
+    clearAccountSessionCookie(req, res);
+    res.json({ message: 'Your account has been closed and your personal data deleted.' });
+  } catch (error) {
+    console.error('Error closing student account:', error);
+    res.status(500).json({ message: 'Unable to close your account right now. Please try again later.' });
   }
 });
 
@@ -3154,7 +3304,7 @@ async function startServer() {
   } catch (error) {
     console.error('Unable to start phone reminders:', error);
   }
-  app.listen(PORT, '0.0.0.0', () => {
+  app.listen(PORT, HOST, () => {
     console.log(`Server running on http://localhost:${PORT}`);
     console.log(`Network access: http://YOUR_PC_IP:${PORT}`);
   });

@@ -5,3 +5,4 @@ node_modules/
 *.db
 ml/.venv/
 __pycache__/
+logs/

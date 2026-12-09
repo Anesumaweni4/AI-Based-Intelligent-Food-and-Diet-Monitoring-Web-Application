@@ -85,7 +85,8 @@ if (registerForm) {
       weight: Number(document.getElementById('registerWeight').value),
       height: Number(document.getElementById('registerHeight').value),
       sex: (document.querySelector('input[name="registerSex"]:checked') || {}).value || '',
-      password: document.getElementById('registerPassword').value
+      password: document.getElementById('registerPassword').value,
+      acceptPrivacy: Boolean((document.getElementById('registerPrivacy') || {}).checked)
     };
 
     try {

@@ -5674,3 +5674,26 @@
     text-align: left;
   }
 }
+
+/* Privacy consent on the sign-up form */
+.consent-check {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 6px 0 16px;
+  font-size: 0.86rem;
+  line-height: 1.45;
+  color: var(--muted-ink);
+  cursor: pointer;
+}
+.consent-check input {
+  flex: none;
+  width: 18px;
+  height: 18px;
+  margin-top: 2px;
+  accent-color: var(--terracotta);
+}
+.consent-check a {
+  color: var(--terracotta);
+  font-weight: 600;
+}

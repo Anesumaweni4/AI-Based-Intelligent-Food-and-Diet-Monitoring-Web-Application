@@ -614,6 +614,7 @@ async function initializeDatabase({ seedData = true, requireEmpty = false } = {}
     await postgresPool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS height DECIMAL(5,2)');
     await postgresPool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS wallet_balance_cents BIGINT NOT NULL DEFAULT 0');
     await postgresPool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS monthly_account_enabled BOOLEAN NOT NULL DEFAULT FALSE');
+    await postgresPool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS privacy_accepted_at TIMESTAMP');
   } else if (sqliteDb) {
     const columns = await sqliteAll('PRAGMA table_info(users)');
     const existingColumns = new Set(columns.map((column) => column.name));
@@ -625,7 +626,8 @@ async function initializeDatabase({ seedData = true, requireEmpty = false } = {}
       { name: 'weight', sql: 'ALTER TABLE users ADD COLUMN weight DECIMAL(5,2)' },
       { name: 'height', sql: 'ALTER TABLE users ADD COLUMN height DECIMAL(5,2)' },
       { name: 'wallet_balance_cents', sql: 'ALTER TABLE users ADD COLUMN wallet_balance_cents INTEGER NOT NULL DEFAULT 0' },
-      { name: 'monthly_account_enabled', sql: 'ALTER TABLE users ADD COLUMN monthly_account_enabled INTEGER NOT NULL DEFAULT 0' }
+      { name: 'monthly_account_enabled', sql: 'ALTER TABLE users ADD COLUMN monthly_account_enabled INTEGER NOT NULL DEFAULT 0' },
+      { name: 'privacy_accepted_at', sql: 'ALTER TABLE users ADD COLUMN privacy_accepted_at DATETIME' }
     ];
 
     for (const column of columnDefinitions) {
@@ -649,7 +651,8 @@ async function initializeDatabase({ seedData = true, requireEmpty = false } = {}
       { name: 'weight', sql: 'ALTER TABLE users ADD COLUMN weight DECIMAL(5,2)' },
       { name: 'height', sql: 'ALTER TABLE users ADD COLUMN height DECIMAL(5,2)' },
       { name: 'wallet_balance_cents', sql: 'ALTER TABLE users ADD COLUMN wallet_balance_cents BIGINT NOT NULL DEFAULT 0' },
-      { name: 'monthly_account_enabled', sql: 'ALTER TABLE users ADD COLUMN monthly_account_enabled TINYINT(1) NOT NULL DEFAULT 0' }
+      { name: 'monthly_account_enabled', sql: 'ALTER TABLE users ADD COLUMN monthly_account_enabled TINYINT(1) NOT NULL DEFAULT 0' },
+      { name: 'privacy_accepted_at', sql: 'ALTER TABLE users ADD COLUMN privacy_accepted_at DATETIME NULL' }
     ];
 
     for (const column of columnDefinitions) {
