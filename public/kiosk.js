@@ -10,7 +10,7 @@
 
   const $ = (id) => document.getElementById(id);
   const screens = ['setup', 'welcome', 'menu', 'review', 'done'];
-  const state = { dining: null, menu: [], cart: new Map(), current: null, placing: false };
+  const state = { dining: null, menu: [], cart: new Map(), current: null, placing: false, category: null };
   let idleTimer = null;
   let idleCountdown = null;
   let doneCountdown = null;
@@ -92,16 +92,25 @@
       $('category-rail').innerHTML = '';
       return;
     }
-    $('category-rail').innerHTML = cats.map((cat, i) =>
-      `<button type="button" class="category-btn${i === 0 ? ' is-active' : ''}" data-cat="${i}">${escapeHtml(cat)}</button>`).join('');
-    main.innerHTML = cats.map((cat, i) => {
-      const items = state.menu.filter((m) => m.category === cat)
-        .sort((a, b) => (b.stock > 0) - (a.stock > 0)); // available meals first
-      return `<section class="menu-section" id="cat-${i}" data-cat="${i}">
-        <h2>${escapeHtml(cat)}</h2>
-        <div class="menu-grid">${items.map(renderItem).join('')}</div>
-      </section>`;
+    if (!cats.includes(state.category)) state.category = cats[0];
+    $('category-rail').innerHTML = cats.map((cat) => {
+      const inCart = state.menu.filter((m) => m.category === cat).reduce((n, m) => n + (state.cart.get(m.id) || 0), 0);
+      return `<button type="button" class="category-btn${cat === state.category ? ' is-active' : ''}" data-cat="${escapeHtml(cat)}"${cat === state.category ? ' aria-current="page"' : ''}>
+        <span>${escapeHtml(cat)}</span>${inCart ? `<span class="category-count">${inCart}</span>` : ''}
+      </button>`;
     }).join('');
+    const items = state.menu.filter((m) => m.category === state.category)
+      .sort((a, b) => (b.stock > 0) - (a.stock > 0)); // available meals first
+    main.innerHTML = `<section class="menu-section">
+      <h2>${escapeHtml(state.category)}</h2>
+      <div class="menu-grid">${items.map(renderItem).join('')}</div>
+    </section>`;
+  }
+
+  function selectCategory(cat) {
+    state.category = cat;
+    renderMenu();
+    $('menu-main').scrollTop = 0;
   }
 
   function renderItem(item) {
@@ -123,6 +132,16 @@
     </article>`;
   }
 
+  function renderCategoryCounts() {
+    document.querySelectorAll('.category-btn').forEach((button) => {
+      const cat = button.dataset.cat;
+      const n = state.menu.filter((m) => m.category === cat).reduce((sum, m) => sum + (state.cart.get(m.id) || 0), 0);
+      let badge = button.querySelector('.category-count');
+      if (n && !badge) { badge = document.createElement('span'); badge.className = 'category-count'; button.appendChild(badge); }
+      if (badge) { if (n) badge.textContent = n; else badge.remove(); }
+    });
+  }
+
   function refreshItem(id) {
     const item = state.menu.find((m) => m.id === id);
     const card = document.querySelector(`.item-card[data-item="${id}"]`);
@@ -140,7 +159,7 @@
       return;
     }
     if (next === 0) state.cart.delete(id); else state.cart.set(id, next);
-    if (state.current === 'menu') refreshItem(id);
+    if (state.current === 'menu') { refreshItem(id); renderCategoryCounts(); }
     if (state.current === 'review') renderReview();
     renderCartBar();
   }
@@ -219,6 +238,7 @@
   function resetOrder() {
     state.cart.clear();
     state.dining = null;
+    state.category = null;
     $('customer-name').value = '';
     $('checkout-form').querySelector('.form-error').textContent = '';
     clearInterval(doneCountdown);
@@ -319,22 +339,9 @@
     const dining = event.target.closest('[data-dining]');
     if (inc) changeQty(Number(inc.dataset.inc), 1);
     else if (dec) changeQty(Number(dec.dataset.dec), -1);
-    else if (cat) {
-      document.querySelectorAll('.category-btn').forEach((b) => b.classList.toggle('is-active', b === cat));
-      const section = $(`cat-${cat.dataset.cat}`);
-      if (section) $('menu-main').scrollTo({ top: section.offsetTop - $('menu-main').offsetTop - 6, behavior: 'smooth' });
-    } else if (dining) startOrder(dining.dataset.dining);
+    else if (cat) selectCategory(cat.dataset.cat);
+    else if (dining) startOrder(dining.dataset.dining);
   });
-
-  // Highlight the category being looked at while scrolling.
-  $('menu-main').addEventListener('scroll', () => {
-    const main = $('menu-main');
-    let active = null;
-    main.querySelectorAll('.menu-section').forEach((section) => {
-      if (section.offsetTop - main.offsetTop - main.scrollTop < 120) active = section.dataset.cat;
-    });
-    if (active !== null) document.querySelectorAll('.category-btn').forEach((b) => b.classList.toggle('is-active', b.dataset.cat === active));
-  }, { passive: true });
 
   $('dining-pill').addEventListener('click', () => {
     state.dining = state.dining === 'eat-in' ? 'takeaway' : 'eat-in';
