@@ -150,7 +150,7 @@
           <div><dt>Residence</dt><dd>${escapeText(order.address)}</dd></div>
           <div><dt>Phone</dt><dd>${phone ? `<a href="tel:${escapeText(phone)}">${escapeText(order.phone)}</a>` : '—'}</dd></div>
           <div><dt>Rider</dt><dd>${order.riderName ? escapeText(order.riderName) : '<em>Not assigned</em>'}</dd></div>
-          <div><dt>Payment</dt><dd>${order.paymentMethod === 'cash' ? `Cash · collect ${money(order.total)}` : order.paymentMethod === 'monthly' ? 'Monthly account' : 'Student credit (paid)'}</dd></div>
+          <div><dt>Payment</dt><dd>${order.paymentMethod === 'cash' ? `Cash · collect ${money(order.total)}` : order.paymentMethod === 'monthly' ? 'Monthly account' : order.paymentMethod === 'ecocash' ? 'EcoCash (paid)' : 'Student credit (paid)'}</dd></div>
         </dl>
         <p class="dl-items">${items || 'No items'}${order.note ? ` <em>· Note: ${escapeText(order.note)}</em>` : ''}</p>
         <footer class="dl-order-foot">

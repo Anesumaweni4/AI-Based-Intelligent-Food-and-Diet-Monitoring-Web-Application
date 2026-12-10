@@ -297,9 +297,9 @@ async function adminBoard(view = 'active') {
   const placeholders = ACTIVE_STATUSES.map(() => '?').join(', ');
   let orders;
   if (view === 'today') {
-    orders = await all("SELECT * FROM orders WHERE order_type = 'delivery' AND created_at >= ? ORDER BY id DESC", [since]);
+    orders = await all("SELECT * FROM orders WHERE order_type = 'delivery' AND created_at >= ? AND status NOT IN ('Awaiting Payment', 'Payment Failed') ORDER BY id DESC", [since]);
   } else if (view === 'all') {
-    orders = await all("SELECT * FROM orders WHERE order_type = 'delivery' ORDER BY id DESC LIMIT 200");
+    orders = await all("SELECT * FROM orders WHERE order_type = 'delivery' AND status NOT IN ('Awaiting Payment', 'Payment Failed') ORDER BY id DESC LIMIT 200");
   } else {
     orders = await all(`SELECT * FROM orders WHERE order_type = 'delivery' AND status IN (${placeholders}) ORDER BY id`, ACTIVE_STATUSES);
   }

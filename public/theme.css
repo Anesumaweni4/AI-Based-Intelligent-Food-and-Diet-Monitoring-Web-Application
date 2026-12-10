@@ -5740,3 +5740,42 @@
 @media (prefers-reduced-motion: reduce) {
   .kitchen-order.is-new, .sound-pill[data-state="blocked"] { animation: none; box-shadow: 0 0 0 4px rgba(162, 74, 48, 0.35); }
 }
+
+/* EcoCash at checkout */
+.payment-choice-actions[hidden],
+.ecocash-panel[hidden],
+.ecocash-waiting[hidden],
+.ecocash-error[hidden] { display: none !important; }
+.payment-choice-actions .submit-btn.ecocash-choice { background: #1f5fa8; background-image: none; }
+.payment-choice-actions .submit-btn.ecocash-choice:hover, .payment-choice-actions .submit-btn.ecocash-choice:focus-visible { background: #184d8a; background-image: none; }
+.ecocash-panel { display: grid; gap: 10px; margin-top: 6px; }
+.ecocash-panel label { font-weight: 700; }
+.ecocash-panel input {
+  font: inherit;
+  font-size: 1.1rem;
+  padding: 12px 14px;
+  border: 1.5px solid var(--line, #ebe1d5);
+  border-radius: 12px;
+  letter-spacing: 0.04em;
+}
+.ecocash-hint { margin: 0; color: var(--muted-ink, #7a6d62); font-size: 0.92rem; }
+.ecocash-error {
+  margin: 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #fdecea;
+  color: #8f2a1d;
+  font-size: 0.92rem;
+}
+.ecocash-waiting { display: grid; justify-items: center; gap: 12px; text-align: center; padding: 8px 0 0; }
+.ecocash-waiting p { margin: 0; font-weight: 600; }
+.ecocash-spinner {
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  border: 4px solid #d8e5f4;
+  border-top-color: #1f5fa8;
+  animation: ecocashSpin 0.9s linear infinite;
+}
+@keyframes ecocashSpin { to { transform: rotate(360deg); } }
+@media (prefers-reduced-motion: reduce) { .ecocash-spinner { animation-duration: 2.5s; } }

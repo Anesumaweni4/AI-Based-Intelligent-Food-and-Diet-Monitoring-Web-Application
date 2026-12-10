@@ -182,7 +182,9 @@ function getOrderUpdateMessage(status) {
     'Out for Delivery': 'Your order is on its way.',
     Delivered: 'Your order has been delivered.',
     Collected: 'Your order has been collected. Thank you!',
-    Cancelled: 'Your order was cancelled. Please contact the cashier if you need help.'
+    Cancelled: 'Your order was cancelled. Please contact the cashier if you need help.',
+    'Awaiting Payment': 'Waiting for your EcoCash payment. Enter your PIN on your phone.',
+    'Payment Failed': 'The EcoCash payment did not go through, so this order was not sent to the kitchen.'
   };
   return messages[status] || `Your order status is ${status}.`;
 }
@@ -269,7 +271,7 @@ const ORDER_ICONS = {
 };
 
 function orderGroup(status) {
-  if (status === 'Cancelled') return 'cancelled';
+  if (status === 'Cancelled' || status === 'Payment Failed') return 'cancelled';
   if (['Delivered', 'Collected'].includes(status)) return 'done';
   return 'active';
 }
@@ -480,7 +482,7 @@ function renderStudentOrders(orders) {
   });
 
   studentOrdersEl.innerHTML = days.map(day => {
-    const total = day.orders.filter(order => order.status !== 'Cancelled')
+    const total = day.orders.filter(order => !['Cancelled', 'Payment Failed', 'Awaiting Payment'].includes(order.status))
       .reduce((sum, order) => sum + (Number(order.total) || 0), 0);
     return `
     <section class="op-day">
@@ -496,7 +498,7 @@ function renderStudentOrders(orders) {
 
 function orderStatusTone(status) {
   if (['Delivered', 'Collected'].includes(status)) return 'done';
-  if (status === 'Cancelled') return 'cancelled';
+  if (status === 'Cancelled' || status === 'Payment Failed') return 'cancelled';
   if (['Ready', 'Ready for Pickup', 'Out for Delivery'].includes(status)) return 'ready';
   if (['Preparing', 'Accepted', 'Cooking'].includes(status)) return 'preparing';
   return 'pending';
@@ -828,7 +830,7 @@ drinkPickerDialog.addEventListener('click', (event) => {
   if (event.target === drinkPickerDialog) drinkPickerDialog.close();
 });
 
-async function placeOrder(paymentMethod) {
+async function placeOrder(paymentMethod, extra = {}) {
   const orderType = deliveryOptionEl ? deliveryOptionEl.value : 'pickup';
   const finalAddress = orderType === 'delivery' ? document.getElementById('address').value.trim() : 'Pickup';
 
@@ -840,11 +842,13 @@ async function placeOrder(paymentMethod) {
     paymentMethod,
     deliveryLat: orderType === 'delivery' && deliveryLocation ? deliveryLocation.lat : null,
     deliveryLng: orderType === 'delivery' && deliveryLocation ? deliveryLocation.lng : null,
-    items: cart.map(item => ({ id: item.id, quantity: item.quantity }))
+    items: cart.map(item => ({ id: item.id, quantity: item.quantity })),
+    ...extra
   };
 
   const submitButton = orderForm.querySelector('button[type="submit"]');
   submitButton.disabled = true;
+  let keepDialogOpen = false;
   try {
     const response = await fetch('/api/orders', {
       method: 'POST',
@@ -853,6 +857,17 @@ async function placeOrder(paymentMethod) {
     });
 
     const result = await response.json();
+    if (paymentMethod === 'ecocash') {
+      if (!response.ok) {
+        showEcocashError(result.message || 'EcoCash could not start the payment.');
+        if (response.status === 409) loadMenu().catch(() => {});
+        keepDialogOpen = true;
+        return;
+      }
+      keepDialogOpen = true;
+      waitForEcocash(result.order, orderType);
+      return;
+    }
     if (!response.ok) {
       const message = result.message || 'Order failed';
       if (response.status === 409) {
@@ -863,44 +878,202 @@ async function placeOrder(paymentMethod) {
       throw new Error(message);
     }
 
-    const studentName = document.getElementById('customerName').value;
-    accountBalanceCents = Number(result.balanceCents);
-    walletBalanceEl.textContent = `Available: ${formatCredit(accountBalanceCents)}`;
-    const placedPhone = document.getElementById('phone').value;
-    orderForm.reset();
-    document.getElementById('customerName').value = studentName;
-    document.getElementById('phone').value = placedPhone;
-    deliveryLocation = null;
-    if (shareLocationButton) {
-      shareLocationButton.classList.remove('is-shared');
-      shareLocationButton.querySelector('span').textContent = 'Share my live location';
-    }
-    if (deliveryOptionEl) deliveryOptionEl.value = 'pickup';
-    updateDeliveryFields();
-    if (typeof window.closeCart === 'function') window.closeCart();
-    cart = [];
-    renderCart();
-    showToast(paymentMethod === 'credit'
-      ? `Order placed. Remaining credit: ${formatCredit(accountBalanceCents)}`
-      : paymentMethod === 'monthly'
-        ? 'Order placed on your monthly account. Your statement is due at month-end.'
-        : orderType === 'delivery'
-          ? 'Order placed. Please pay the rider in cash when your food arrives.'
-          : 'Order placed. Please pay cash when collecting your food.');
-    if (orderType === 'delivery' && result.order && result.order.delivery_code) {
-      showToast(`Order #${result.order.id} placed. Your delivery code is ${result.order.delivery_code}.`);
-    }
-    if (result.order) notifyOrderStatus(result.order, 'Pending');
-    await loadMenu();
-    await loadWallet();
-    await loadStudentOrders();
+    await finishPlacedOrder(result, paymentMethod, orderType);
   } catch (error) {
-    showToast(error.message);
+    if (paymentMethod === 'ecocash') {
+      showEcocashError(error.message || 'EcoCash could not start the payment.');
+      keepDialogOpen = true;
+    } else {
+      showToast(error.message);
+    }
   } finally {
     submitButton.disabled = false;
-    if (paymentChoiceDialog.open) paymentChoiceDialog.close();
+    if (!keepDialogOpen && paymentChoiceDialog.open) paymentChoiceDialog.close();
   }
 }
+
+// Clears the cart and form once an order is placed (or an EcoCash order is paid).
+async function finishPlacedOrder(result, paymentMethod, orderType) {
+  const studentName = document.getElementById('customerName').value;
+  if (Number.isFinite(Number(result.balanceCents))) accountBalanceCents = Number(result.balanceCents);
+  walletBalanceEl.textContent = `Available: ${formatCredit(accountBalanceCents)}`;
+  const placedPhone = document.getElementById('phone').value;
+  orderForm.reset();
+  document.getElementById('customerName').value = studentName;
+  document.getElementById('phone').value = placedPhone;
+  deliveryLocation = null;
+  if (shareLocationButton) {
+    shareLocationButton.classList.remove('is-shared');
+    shareLocationButton.querySelector('span').textContent = 'Share my live location';
+  }
+  if (deliveryOptionEl) deliveryOptionEl.value = 'pickup';
+  updateDeliveryFields();
+  if (typeof window.closeCart === 'function') window.closeCart();
+  cart = [];
+  renderCart();
+  showToast(paymentMethod === 'ecocash'
+    ? 'EcoCash payment received. Your order has gone to the kitchen.'
+    : paymentMethod === 'credit'
+    ? `Order placed. Remaining credit: ${formatCredit(accountBalanceCents)}`
+    : paymentMethod === 'monthly'
+      ? 'Order placed on your monthly account. Your statement is due at month-end.'
+      : orderType === 'delivery'
+        ? 'Order placed. Please pay the rider in cash when your food arrives.'
+        : 'Order placed. Please pay cash when collecting your food.');
+  if (orderType === 'delivery' && result.order && result.order.delivery_code) {
+    showToast(`Order #${result.order.id} placed. Your delivery code is ${result.order.delivery_code}.`);
+  }
+  if (result.order) notifyOrderStatus(result.order, 'Pending');
+  await loadMenu();
+  await loadWallet();
+  await loadStudentOrders();
+}
+
+// ---------------------------------------------------------------------------
+// EcoCash at checkout: send a PIN prompt to the phone, then wait for Paynow to
+// confirm. The order only reaches the kitchen once it is paid.
+// ---------------------------------------------------------------------------
+const ecocashChoiceButton = paymentChoiceDialog.querySelector('[data-payment-method="ecocash"]');
+const ecocashPanel = document.getElementById('ecocash-panel');
+const ecocashWaiting = document.getElementById('ecocash-waiting');
+const ecocashNumberInput = document.getElementById('ecocash-number');
+const ecocashError = document.getElementById('ecocash-error');
+const ecocashWaitingText = document.getElementById('ecocash-waiting-text');
+const ecocashCancelButton = document.getElementById('ecocash-cancel');
+const paymentChoiceActions = document.getElementById('payment-choice-actions');
+const paymentChoiceIntro = document.getElementById('payment-choice-intro');
+let ecocashWatch = null;
+
+fetch('/api/payments/options')
+  .then((response) => (response.ok ? response.json() : {}))
+  .then((options) => {
+    if (ecocashChoiceButton && options.ecocash) {
+      ecocashChoiceButton.hidden = false;
+      paymentChoiceIntro.textContent = 'Pay now with EcoCash, or choose cash, saved student credit, or month-end billing if your account has been approved.';
+    }
+  })
+  .catch(() => {});
+
+function showPaymentStep(step) {
+  paymentChoiceActions.hidden = step !== 'choose';
+  paymentChoiceIntro.hidden = step !== 'choose';
+  ecocashPanel.hidden = step !== 'number';
+  ecocashWaiting.hidden = step !== 'waiting';
+}
+
+function showEcocashError(message) {
+  showPaymentStep('number');
+  ecocashError.textContent = message;
+  ecocashError.hidden = false;
+}
+
+function cartTotalText() {
+  const items = cart.reduce((sum, item) => sum + Number(item.price || 0) * item.quantity, 0);
+  const fee = isDeliverySelected() ? deliveryFeeCents / 100 : 0;
+  return formatCurrency(items + fee);
+}
+
+function openEcocashStep() {
+  const phone = document.getElementById('phone').value.replace(/\s+/g, '');
+  if (!ecocashNumberInput.value && /^(\+?263|0)?7[78]\d{7}$/.test(phone)) ecocashNumberInput.value = phone;
+  document.getElementById('ecocash-amount').textContent = cartTotalText();
+  ecocashError.hidden = true;
+  showPaymentStep('number');
+  ecocashNumberInput.focus();
+}
+
+ecocashPanel.addEventListener('submit', (event) => {
+  event.preventDefault();
+  const number = ecocashNumberInput.value.replace(/[\s()-]/g, '');
+  if (!/^(\+?263|0)?7[78]\d{7}$/.test(number)) {
+    showEcocashError('Enter an EcoCash number, for example 0771 234 567 or 0781 234 567.');
+    ecocashNumberInput.focus();
+    return;
+  }
+  ecocashError.hidden = true;
+  const sendButton = document.getElementById('ecocash-send');
+  sendButton.disabled = true;
+  ecocashWaitingText.textContent = 'Sending the payment request to your phone…';
+  showPaymentStep('waiting');
+  ecocashCancelButton.hidden = true;
+  placeOrder('ecocash', { ecocashPhone: number }).finally(() => { sendButton.disabled = false; });
+});
+
+document.getElementById('ecocash-back').addEventListener('click', () => showPaymentStep('choose'));
+
+function stopEcocashWatch() {
+  if (ecocashWatch) clearTimeout(ecocashWatch.timer);
+  ecocashWatch = null;
+}
+
+function waitForEcocash(order, orderType) {
+  stopEcocashWatch();
+  ecocashWatch = { orderId: order.id, orderType, order, timer: null };
+  ecocashWaitingText.textContent = `Check your phone and enter your EcoCash PIN to pay ${formatCurrency(order.total)}. Waiting for EcoCash…`;
+  ecocashCancelButton.hidden = false;
+  showPaymentStep('waiting');
+  loadStudentOrders().catch(() => {});
+  const check = async () => {
+    const watch = ecocashWatch;
+    if (!watch) return;
+    try {
+      const response = await fetch(`/api/orders/${watch.orderId}/payment`);
+      const state = await response.json();
+      if (ecocashWatch !== watch) return;
+      if (response.ok && state.status === 'paid') {
+        stopEcocashWatch();
+        if (paymentChoiceDialog.open) paymentChoiceDialog.close();
+        showPaymentStep('choose');
+        await finishPlacedOrder({ order: { ...watch.order, status: 'Pending' } }, 'ecocash', watch.orderType);
+        return;
+      }
+      if (response.ok && state.status === 'failed') {
+        stopEcocashWatch();
+        loadStudentOrders().catch(() => {});
+        loadMenu().catch(() => {});
+        showEcocashError(`${state.message} Your cart is still here, so you can try again or choose another way to pay.`);
+        return;
+      }
+    } catch (error) {
+      // Network blip: keep waiting.
+    }
+    if (ecocashWatch === watch) watch.timer = setTimeout(check, 4000);
+  };
+  ecocashWatch.timer = setTimeout(check, 4000);
+}
+
+ecocashCancelButton.addEventListener('click', async () => {
+  const watch = ecocashWatch;
+  if (!watch) return;
+  ecocashCancelButton.disabled = true;
+  try {
+    const response = await fetch(`/api/orders/${watch.orderId}/payment/cancel`, { method: 'POST' });
+    const state = await response.json();
+    stopEcocashWatch();
+    if (state.status === 'paid') {
+      if (paymentChoiceDialog.open) paymentChoiceDialog.close();
+      showPaymentStep('choose');
+      await finishPlacedOrder({ order: { ...watch.order, status: 'Pending' } }, 'ecocash', watch.orderType);
+    } else {
+      loadStudentOrders().catch(() => {});
+      loadMenu().catch(() => {});
+      showPaymentStep('choose');
+      showToast('EcoCash payment cancelled. Your cart is still here.');
+    }
+  } catch (error) {
+    showToast('Could not cancel right now. Please try again.');
+  } finally {
+    ecocashCancelButton.disabled = false;
+  }
+});
+
+paymentChoiceDialog.addEventListener('close', () => {
+  if (ecocashWatch) {
+    showToast('Still waiting for your EcoCash payment. Your order will go to the kitchen once it is paid.');
+  } else {
+    showPaymentStep('choose');
+  }
+});
 
 orderForm.addEventListener('submit', (event) => {
   event.preventDefault();
@@ -917,11 +1090,19 @@ orderForm.addEventListener('submit', (event) => {
     return;
   }
   paymentCreditBalanceEl.textContent = formatCredit(accountBalanceCents);
+  if (ecocashWatch) {
+    showPaymentStep('waiting');
+  } else {
+    showPaymentStep('choose');
+  }
   paymentChoiceDialog.showModal();
 });
 
 paymentChoiceDialog.querySelectorAll('[data-payment-method]').forEach((button) => {
-  button.addEventListener('click', () => placeOrder(button.dataset.paymentMethod));
+  button.addEventListener('click', () => {
+    if (button.dataset.paymentMethod === 'ecocash') openEcocashStep();
+    else placeOrder(button.dataset.paymentMethod);
+  });
 });
 
 document.getElementById('cancel-payment-choice').addEventListener('click', () => {

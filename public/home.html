@@ -15,7 +15,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
     <link rel="stylesheet" href="styles.css?v=20261115-1" />
-    <link rel="stylesheet" href="theme.css?v=20261115-1" />
+    <link rel="stylesheet" href="theme.css?v=20261210-2" />
     <link rel="stylesheet" href="client.css?v=20261125-1" />
     <script>
       // Send staff to their own dashboards before the page paints.
@@ -300,12 +300,30 @@
         <p class="eyebrow">Choose how to pay</p>
         <h2 id="payment-choice-title">Payment method</h2>
         <p>Your current credit: <strong id="payment-credit-balance">$0.00</strong></p>
-        <p>Choose cash, saved student credit, or month-end billing if your account has been approved.</p>
-        <div class="payment-choice-actions">
+        <p id="payment-choice-intro">Choose cash, saved student credit, or month-end billing if your account has been approved.</p>
+        <div class="payment-choice-actions" id="payment-choice-actions">
+          <button type="button" class="submit-btn ecocash-choice" data-payment-method="ecocash" hidden>Pay with EcoCash</button>
           <button type="button" class="submit-btn" data-payment-method="cash">Pay Cash</button>
           <button type="button" class="submit-btn" data-payment-method="credit">Use Student Credit</button>
           <button type="button" class="submit-btn" data-payment-method="monthly" hidden>Charge to Monthly Account</button>
           <button type="button" class="admin-gate-cancel" id="cancel-payment-choice">Go Back</button>
+        </div>
+        <form class="ecocash-panel" id="ecocash-panel" hidden novalidate>
+          <label for="ecocash-number">EcoCash number</label>
+          <input id="ecocash-number" type="tel" inputmode="tel" autocomplete="tel" maxlength="16" placeholder="0771 234 567" required />
+          <p class="ecocash-hint">You will get a prompt on this phone. Enter your EcoCash PIN to pay <strong id="ecocash-amount">$0.00</strong>. The kitchen starts your order once the payment goes through.</p>
+          <p class="ecocash-error" id="ecocash-error" role="alert" hidden></p>
+          <div class="payment-choice-actions">
+            <button type="submit" class="submit-btn" id="ecocash-send">Send payment request</button>
+            <button type="button" class="admin-gate-cancel" id="ecocash-back">Back</button>
+          </div>
+        </form>
+        <div class="ecocash-waiting" id="ecocash-waiting" hidden>
+          <span class="ecocash-spinner" aria-hidden="true"></span>
+          <p id="ecocash-waiting-text" role="status" aria-live="polite">Check your phone and enter your EcoCash PIN.</p>
+          <div class="payment-choice-actions">
+            <button type="button" class="admin-gate-cancel" id="ecocash-cancel">Cancel payment</button>
+          </div>
         </div>
       </div>
     </dialog>
@@ -386,7 +404,7 @@
       </section>
     </aside>
     <script src="client-shell.js?v=20261123-1"></script>
-    <script src="app.js?v=20261125-1"></script>
+    <script src="app.js?v=20261210-2"></script>
     <script src="track.js?v=20261115-1"></script>
     <script src="staff-dashboard-links.js?v=20261115-1"></script>
     <script src="feedback-chatbot.js?v=20261123-2"></script>

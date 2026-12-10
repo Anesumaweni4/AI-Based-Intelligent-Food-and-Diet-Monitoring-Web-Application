@@ -138,6 +138,8 @@ function getActions(order) {
   if (confirmingOrderId === id) {
     const refundText = order.payment_method === 'credit'
       ? `${formatCurrency(order.total)} goes back to the student’s credit.`
+      : order.payment_method === 'ecocash'
+      ? `They paid by EcoCash, so ${formatCurrency(order.total)} goes back to the student’s credit.`
       : 'The customer has not paid by credit, so nothing is refunded.';
     return `
       <div class="order-confirm" role="group" aria-label="Confirm cancelling order ${id}">
@@ -214,6 +216,10 @@ function renderOrderCard(order) {
         <span class="kitchen-chip">
           ${order.payment_method === 'credit'
             ? '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h13v4"/><rect x="3" y="7" width="18" height="13" rx="2"/><path d="M16 13.5h2"/></svg>Student credit'
+            : order.payment_method === 'ecocash'
+            ? '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="6" y="2" width="12" height="20" rx="2"/><path d="M10 18h4"/></svg>EcoCash · paid'
+            : order.payment_method === 'monthly'
+            ? '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4"/></svg>Monthly account'
             : '<svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="6" width="20" height="12" rx="2"/><circle cx="12" cy="12" r="2.5"/></svg>' + (order.order_source === 'kiosk' ? 'Pay at counter' : 'Cash')}
         </span>
       </div>

@@ -139,6 +139,7 @@ Fill in every value. The important ones:
 - `DATABASE_URL` (Neon, or the local one from step 5)
 - `KITCHEN_LAT`, `KITCHEN_LNG`, `DELIVERY_FEE`
 - the `SMTP_` settings for password reset emails
+- `PAYNOW_INTEGRATION_ID` and `PAYNOW_INTEGRATION_KEY` for EcoCash at checkout (leave empty to hide EcoCash)
 
 Save with **Ctrl+O**, Enter, then **Ctrl+X**. Then protect the file:
 ```bash

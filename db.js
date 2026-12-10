@@ -1140,7 +1140,14 @@ async function initializeDatabase({ seedData = true, requireEmpty = false } = {}
     ['delivered_at', 'TIMESTAMP', 'DATETIME'],
     ['delivery_code_failures', 'INT NOT NULL DEFAULT 0', 'INTEGER NOT NULL DEFAULT 0'],
     // 'kiosk' for orders placed on the self-order tablet in the kitchen
-    ['order_source', "VARCHAR(10) NOT NULL DEFAULT 'app'", "TEXT NOT NULL DEFAULT 'app'"]
+    ['order_source', "VARCHAR(10) NOT NULL DEFAULT 'app'", "TEXT NOT NULL DEFAULT 'app'"],
+    // EcoCash through Paynow: the number charged, our reference, Paynow's
+    // status link and when the payment was confirmed.
+    ['payment_phone', 'VARCHAR(20)', 'TEXT'],
+    ['payment_reference', 'VARCHAR(40)', 'TEXT'],
+    ['payment_poll_url', 'VARCHAR(500)', 'TEXT'],
+    ['payment_checked_at', 'TIMESTAMP', 'DATETIME'],
+    ['paid_at', 'TIMESTAMP', 'DATETIME']
   ];
   if (postgresPool) {
     for (const [name, type] of deliveryColumns) {

@@ -49,3 +49,10 @@ services:
         sync: false
       - key: DELIVERY_FEE
         value: "3.50"
+      # EcoCash at checkout (Paynow merchant account). Empty = EcoCash hidden.
+      - key: PAYNOW_INTEGRATION_ID
+        sync: false
+      - key: PAYNOW_INTEGRATION_KEY
+        sync: false
+      - key: PAYNOW_AUTH_EMAIL
+        sync: false

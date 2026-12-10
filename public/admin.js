@@ -1392,7 +1392,7 @@ function showOrderDetails(order, statusMessage = '') {
   const validDate = !Number.isNaN(placed.getTime());
   const dateText = validDate ? placed.toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short', year: 'numeric' }) : 'Date unavailable';
   const timeText = validDate ? placed.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }) : '';
-  const payment = order.order_source === 'kiosk' ? 'Cash at the counter (self-order kiosk)' : order.payment_method === 'monthly' ? 'Monthly account' : order.payment_method === 'credit' ? 'Student credit' : 'Cash';
+  const payment = order.order_source === 'kiosk' ? 'Cash at the counter (self-order kiosk)' : order.payment_method === 'monthly' ? 'Monthly account' : order.payment_method === 'credit' ? 'Student credit' : order.payment_method === 'ecocash' ? (order.paid_at ? 'EcoCash (paid)' : 'EcoCash (not paid)') : 'Cash';
   const initials = String(order.customer_name || '?').trim().split(/\s+/).slice(0, 2).map((part) => part[0].toUpperCase()).join('');
   const icon = (path) => `<svg class="icon" viewBox="0 0 24 24" aria-hidden="true">${path}</svg>`;
 
@@ -1573,7 +1573,7 @@ downloadOrderHistoryButton.addEventListener('click', async () => {
         order.note,
         new Date(order.created_at).toLocaleString(),
         order.status,
-        order.payment_method === 'credit' ? 'Student credit' : 'Cash',
+        ({ credit: 'Student credit', monthly: 'Monthly account', ecocash: order.paid_at ? 'EcoCash (paid)' : 'EcoCash (not paid)' })[order.payment_method] || 'Cash',
         item ? item.item_name : '',
         item ? item.quantity : '',
         item ? Number(item.unit_price).toFixed(2) : '',

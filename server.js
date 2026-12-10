@@ -9,6 +9,7 @@ const dietService = require('./diet-service');
 const { applyMenuImages } = require('./menu-images');
 const reminders = require('./reminders');
 const delivery = require('./delivery');
+const paynow = require('./paynow');
 
 const app = express();
 app.disable('x-powered-by');
@@ -2104,7 +2105,7 @@ app.get('/api/admin/summary', async (req, res) => {
     const revenueDay = getCurrentRevenueDayRange();
     const totals = await get(`
       SELECT
-        SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS total_orders,
+        SUM(CASE WHEN created_at >= ? AND created_at < ? AND status NOT IN ('Awaiting Payment', 'Payment Failed') THEN 1 ELSE 0 END) AS total_orders,
         COALESCE(SUM(
           CASE
             WHEN status = 'Collected' AND collected_at >= ? AND collected_at < ? THEN total
@@ -2811,6 +2812,8 @@ async function attachOrderItems(orders, { withDescription = false } = {}) {
 // ---------------------------------------------------------------------------
 const KITCHEN_TIME_ZONE = dietService.TIME_ZONE || 'Africa/Harare';
 const ACTIVE_ORDER_STATUS_LIST = ['Pending', 'Preparing', 'Ready for Pickup', 'Out for Delivery'];
+// EcoCash orders the customer has not paid (yet) never reach the kitchen.
+const UNPAID_STATUSES_SQL = "('Awaiting Payment', 'Payment Failed')";
 
 function kitchenDateString(date = new Date()) {
   return new Intl.DateTimeFormat('en-CA', { timeZone: KITCHEN_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
@@ -2845,14 +2848,16 @@ async function loadOrdersForScope(query) {
     if (!isValidDateString(query.date)) return null;
     const range = kitchenDayRange(query.date);
     return all(
-      'SELECT * FROM orders WHERE created_at >= ? AND created_at < ? ORDER BY created_at DESC, id DESC',
+      `SELECT * FROM orders WHERE created_at >= ? AND created_at < ? AND status NOT IN ${UNPAID_STATUSES_SQL}
+       ORDER BY created_at DESC, id DESC`,
       [range.start, range.end]
     );
   }
   const today = kitchenDayRange(kitchenDateString());
   return all(
     `SELECT * FROM orders
-     WHERE (created_at >= ? AND created_at < ?) OR status IN (${ACTIVE_ORDER_STATUS_LIST.map(() => '?').join(', ')})
+     WHERE ((created_at >= ? AND created_at < ?) OR status IN (${ACTIVE_ORDER_STATUS_LIST.map(() => '?').join(', ')}))
+       AND status NOT IN ${UNPAID_STATUSES_SQL}
      ORDER BY created_at DESC, id DESC`,
     [today.start, today.end, ...ACTIVE_ORDER_STATUS_LIST]
   );
@@ -3145,8 +3150,19 @@ app.post('/api/kiosk/orders', requireKioskApi, async (req, res) => {
 app.post('/api/orders', requireStudentApi, async (req, res) => {
   try {
     const { phone, address, note, items, orderType, paymentMethod, deliveryLat, deliveryLng } = req.body;
-    if (!['cash', 'credit', 'monthly'].includes(paymentMethod)) {
-      return res.status(400).json({ message: 'Choose cash, student credit, or monthly billing to place the order.' });
+    if (!['cash', 'credit', 'monthly', 'ecocash'].includes(paymentMethod)) {
+      return res.status(400).json({ message: 'Choose cash, EcoCash, student credit, or monthly billing to place the order.' });
+    }
+    const isEcocash = paymentMethod === 'ecocash';
+    let ecocashNumber = null;
+    if (isEcocash) {
+      if (!paynow.isConfigured()) {
+        return res.status(503).json({ message: 'EcoCash payments are not available yet. Please choose another way to pay.' });
+      }
+      ecocashNumber = paynow.normaliseEcocashNumber(req.body.ecocashPhone || phone);
+      if (!ecocashNumber) {
+        return res.status(400).json({ message: 'Enter your EcoCash number, for example 0771 234 567 or 0781 234 567.' });
+      }
     }
     const selectedOrderType = String(orderType || 'pickup').toLowerCase();
     const isDelivery = selectedOrderType === 'delivery';
@@ -3212,6 +3228,17 @@ app.post('/api/orders', requireStudentApi, async (req, res) => {
           throw error;
         }
       }
+      if (isEcocash) {
+        const waiting = await transaction.get(
+          "SELECT id FROM orders WHERE user_id = ? AND status = 'Awaiting Payment'",
+          [req.accountUser.id]
+        );
+        if (waiting) {
+          const error = new Error('You already have an EcoCash payment waiting. Approve or cancel it before placing another order.');
+          error.statusCode = 409;
+          throw error;
+        }
+      }
       if (paymentMethod === 'monthly') {
         const client = await transaction.get(
           "SELECT monthly_account_enabled FROM users WHERE id = ? AND role = 'staff'",
@@ -3225,8 +3252,8 @@ app.post('/api/orders', requireStudentApi, async (req, res) => {
       }
       const orderResult = await transaction.run(
         `INSERT INTO orders (user_id, customer_name, phone, address, note, total, payment_method, status,
-                             order_type, delivery_fee, delivery_code, delivery_lat, delivery_lng)
-         VALUES (?, ?, ?, ?, ?, ?, ?, 'Pending', ?, ?, ?, ?, ?)`,
+                             order_type, delivery_fee, delivery_code, delivery_lat, delivery_lng, payment_phone)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
         [
           req.accountUser.id,
           req.accountUser.full_name,
@@ -3235,14 +3262,22 @@ app.post('/api/orders', requireStudentApi, async (req, res) => {
           typeof note === 'string' ? note.slice(0, 500) : '',
           (totalCents / 100).toFixed(2),
           paymentMethod,
+          isEcocash ? 'Awaiting Payment' : 'Pending',
           isDelivery ? 'delivery' : 'pickup',
           (deliveryFeeCents / 100).toFixed(2),
           isDelivery ? delivery.newDeliveryCode() : null,
           latitude,
-          longitude
+          longitude,
+          ecocashNumber
         ]
       );
       await reserveOrderLines(transaction, orderResult.id, orderItems, req.accountUser.id);
+      if (isEcocash) {
+        await transaction.run('UPDATE orders SET payment_reference = ? WHERE id = ?', [
+          `TK-${orderResult.id}-${crypto.randomBytes(3).toString('hex')}`,
+          orderResult.id
+        ]);
+      }
       if (paymentMethod === 'credit') {
         const debit = await transaction.run(
           `UPDATE users
@@ -3282,6 +3317,19 @@ app.post('/api/orders', requireStudentApi, async (req, res) => {
       return { order, balanceCents: Number(student.wallet_balance_cents) };
     });
     recordPlacedOrder(req.accountUser.id);
+    if (isEcocash) {
+      // The order is saved and the plates are held; now ask EcoCash to charge the phone.
+      const started = await startOrderEcocashPayment(req, orderResult.order, req.accountUser);
+      if (!started.ok) {
+        return res.status(502).json({ message: started.message });
+      }
+      return res.status(202).json({
+        message: 'Check your phone and enter your EcoCash PIN to pay.',
+        order: { ...orderResult.order, status: 'Awaiting Payment' },
+        payment: { status: 'awaiting', instructions: started.instructions },
+        balanceCents: orderResult.balanceCents
+      });
+    }
     const createdItems = await all(
       `SELECT oi.*, mi.name AS item_name
        FROM order_items oi
@@ -3304,6 +3352,213 @@ app.post('/api/orders', requireStudentApi, async (req, res) => {
   }
 });
 
+// Puts the plates of a cancelled or unpaid order back into stock.
+async function releaseOrderStock(transaction, orderId, by) {
+  const reservation = await transaction.get(
+    "SELECT id FROM stock_movements WHERE order_id = ? AND type = 'order' LIMIT 1",
+    [orderId]
+  );
+  if (!reservation) return;
+  const items = await transaction.all(
+    'SELECT menu_item_id, quantity FROM order_items WHERE order_id = ?',
+    [orderId]
+  );
+  for (const item of items) {
+    await transaction.run(
+      'UPDATE menu_items SET stock_quantity = stock_quantity + ? WHERE id = ?',
+      [item.quantity, item.menu_item_id]
+    );
+    await transaction.run(
+      `INSERT INTO stock_movements (menu_item_id, quantity_change, type, order_id, created_by)
+       VALUES (?, ?, 'restock', ?, ?)`,
+      [item.menu_item_id, item.quantity, orderId, by]
+    );
+  }
+}
+
+// ---------------------------------------------------------------------------
+// EcoCash at checkout (through Paynow). The order is saved as
+// "Awaiting Payment" with its plates held. It moves to "Pending" (and onto the
+// kitchen screen) only when Paynow confirms the money; a cancelled, failed or
+// expired payment becomes "Payment Failed" and the plates go back into stock.
+// ---------------------------------------------------------------------------
+const ECOCASH_PAYMENT_WINDOW_MS = 15 * 60 * 1000;
+const ECOCASH_MIN_CHECK_GAP_MS = 4000;
+
+function dbNow() {
+  return new Date().toISOString().slice(0, 19).replace('T', ' ');
+}
+
+// Database times are UTC; Postgres hands them back as Date objects, the others as text.
+function dbTimeMs(value) {
+  if (!value) return 0;
+  if (value instanceof Date) return value.getTime();
+  const time = new Date(`${String(value).replace(' ', 'T')}${/[zZ]|[+-]\d\d:?\d\d$/.test(String(value)) ? '' : 'Z'}`).getTime();
+  return Number.isNaN(time) ? 0 : time;
+}
+
+function publicBaseUrl(req) {
+  const configured = String(process.env.APP_BASE_URL || '').trim().replace(/\/+$/, '');
+  if (configured) return configured;
+  return `${req.protocol}://${req.get('host')}`;
+}
+
+async function failEcocashOrder(orderId, reason) {
+  return withTransaction(async (transaction) => {
+    const update = await transaction.run(
+      "UPDATE orders SET status = 'Payment Failed', payment_checked_at = ? WHERE id = ? AND status = 'Awaiting Payment'",
+      [dbNow(), orderId]
+    );
+    if (update.changes === 1) {
+      await releaseOrderStock(transaction, orderId, null);
+      console.log(`EcoCash order ${orderId} not paid: ${reason}`);
+    }
+    return transaction.get('SELECT * FROM orders WHERE id = ?', [orderId]);
+  });
+}
+
+async function markEcocashOrderPaid(order, result) {
+  const expectedCents = Math.round(Number(order.total) * 100);
+  if (result.amount !== null && Math.round(result.amount * 100) !== expectedCents) {
+    console.error(`EcoCash order ${order.id}: Paynow amount ${result.amount} does not match ${order.total}; left for a manual check.`);
+    return order;
+  }
+  if (result.reference && order.payment_reference && result.reference !== order.payment_reference) {
+    console.error(`EcoCash order ${order.id}: Paynow reference does not match; left for a manual check.`);
+    return order;
+  }
+  const now = dbNow();
+  await run(
+    "UPDATE orders SET status = 'Pending', paid_at = ?, payment_checked_at = ? WHERE id = ? AND status = 'Awaiting Payment'",
+    [now, now, order.id]
+  );
+  return get('SELECT * FROM orders WHERE id = ?', [order.id]);
+}
+
+// Asks Paynow how an "Awaiting Payment" order stands and updates it.
+async function refreshEcocashOrder(order, { force = false } = {}) {
+  if (!order || order.status !== 'Awaiting Payment') return order;
+  const age = Date.now() - dbTimeMs(order.created_at);
+  const lastCheck = dbTimeMs(order.payment_checked_at);
+  if (!force && Date.now() - lastCheck < ECOCASH_MIN_CHECK_GAP_MS) return order;
+  if (!order.payment_poll_url) {
+    return age > 2 * 60 * 1000 ? failEcocashOrder(order.id, 'payment never started') : order;
+  }
+  try {
+    await run('UPDATE orders SET payment_checked_at = ? WHERE id = ?', [dbNow(), order.id]);
+    const result = await paynow.checkPayment(order.payment_poll_url);
+    if (result.paid) return markEcocashOrderPaid(order, result);
+    if (result.failed) return failEcocashOrder(order.id, `Paynow status "${result.status}"`);
+  } catch (error) {
+    console.error(`Unable to check EcoCash order ${order.id}:`, error.message);
+  }
+  if (age > ECOCASH_PAYMENT_WINDOW_MS) return failEcocashOrder(order.id, 'not approved within 15 minutes');
+  return get('SELECT * FROM orders WHERE id = ?', [order.id]);
+}
+
+async function startOrderEcocashPayment(req, order, account) {
+  try {
+    const user = await get('SELECT email FROM users WHERE id = ?', [account.id]);
+    const base = publicBaseUrl(req);
+    const started = await paynow.startEcocashPayment({
+      reference: order.payment_reference,
+      amount: Number(order.total),
+      phone: order.payment_phone,
+      email: user && user.email,
+      resultUrl: `${base}/api/paynow/result`,
+      returnUrl: `${base}/home.html`,
+      description: `THE-KITCHEN-order-${order.id}`
+    });
+    await run('UPDATE orders SET payment_poll_url = ? WHERE id = ?', [started.pollUrl, order.id]);
+    return { ok: true, instructions: started.instructions };
+  } catch (error) {
+    console.error(`Unable to start EcoCash payment for order ${order.id}:`, error.message);
+    await failEcocashOrder(order.id, 'payment could not start');
+    return {
+      ok: false,
+      message: error.fromPaynow
+        ? `EcoCash: ${error.message}`
+        : 'EcoCash could not start the payment right now. Please try again or choose another way to pay.'
+    };
+  }
+}
+
+function describeEcocashOrder(order) {
+  if (order.status === 'Awaiting Payment') {
+    return { status: 'awaiting', orderStatus: order.status, message: 'Waiting for you to enter your EcoCash PIN on your phone.' };
+  }
+  if (order.status === 'Payment Failed') {
+    return { status: 'failed', orderStatus: order.status, message: 'The EcoCash payment was not completed, so the order was not sent to the kitchen.' };
+  }
+  return { status: 'paid', orderStatus: order.status, message: 'Payment received. Your order has gone to the kitchen.' };
+}
+
+app.get('/api/payments/options', (req, res) => {
+  res.json({ ecocash: paynow.isConfigured() });
+});
+
+app.get('/api/orders/:id/payment', requireStudentApi, async (req, res) => {
+  try {
+    const order = await get(
+      "SELECT * FROM orders WHERE id = ? AND user_id = ? AND payment_method = 'ecocash'",
+      [req.params.id, req.accountUser.id]
+    );
+    if (!order) return res.status(404).json({ message: 'Order not found.' });
+    res.json(describeEcocashOrder(await refreshEcocashOrder(order)));
+  } catch (error) {
+    console.error('Error checking EcoCash payment:', error);
+    res.status(500).json({ message: 'Unable to check the payment right now.' });
+  }
+});
+
+app.post('/api/orders/:id/payment/cancel', requireStudentApi, async (req, res) => {
+  try {
+    let order = await get(
+      "SELECT * FROM orders WHERE id = ? AND user_id = ? AND payment_method = 'ecocash'",
+      [req.params.id, req.accountUser.id]
+    );
+    if (!order) return res.status(404).json({ message: 'Order not found.' });
+    // Check first, in case the customer paid a moment ago.
+    order = await refreshEcocashOrder(order, { force: true });
+    if (order.status === 'Awaiting Payment') {
+      order = await failEcocashOrder(order.id, 'cancelled by the customer');
+    }
+    res.json(describeEcocashOrder(order));
+  } catch (error) {
+    console.error('Error cancelling EcoCash payment:', error);
+    res.status(500).json({ message: 'Unable to cancel the payment right now.' });
+  }
+});
+
+// Paynow calls this when a payment changes. The message is only a nudge:
+// after its signature is checked we ask Paynow again through the stored link.
+app.post('/api/paynow/result', express.text({ type: () => true, limit: '20kb' }), async (req, res) => {
+  try {
+    const result = paynow.readResultMessage(req.body);
+    const order = result.reference
+      ? await get("SELECT * FROM orders WHERE payment_reference = ? AND payment_method = 'ecocash'", [result.reference])
+      : null;
+    if (order) await refreshEcocashOrder(order, { force: true });
+    res.type('text/plain').send('OK');
+  } catch (error) {
+    console.error('Rejected Paynow result message:', error.message);
+    res.status(400).type('text/plain').send('Rejected');
+  }
+});
+
+// Safety net in case Paynow's result call never arrives: check waiting
+// payments every minute and close those older than 15 minutes.
+async function sweepEcocashPayments() {
+  try {
+    const waiting = await all("SELECT * FROM orders WHERE status = 'Awaiting Payment' ORDER BY id LIMIT 50");
+    for (const order of waiting) {
+      await refreshEcocashOrder(order, { force: true });
+    }
+  } catch (error) {
+    console.error('Error checking waiting EcoCash payments:', error.message);
+  }
+}
+
 app.patch('/api/orders/:id/status', requireCashierOrAdminApi, async (req, res) => {
   try {
     const { status } = req.body;
@@ -3322,6 +3577,11 @@ app.patch('/api/orders/:id/status', requireCashierOrAdminApi, async (req, res) =
         throw error;
       }
       if (order.status === status) return order;
+      if (['Awaiting Payment', 'Payment Failed'].includes(order.status)) {
+        const error = new Error('This EcoCash order has not been paid, so the kitchen cannot change it.');
+        error.statusCode = 409;
+        throw error;
+      }
       if (order.status === 'Cancelled') {
         const error = new Error('A cancelled order cannot be changed.');
         error.statusCode = 409;
@@ -3393,7 +3653,9 @@ app.patch('/api/orders/:id/status', requireCashierOrAdminApi, async (req, res) =
         error.statusCode = 409;
         throw error;
       }
-      if (status === 'Cancelled' && order.user_id && order.payment_method === 'credit') {
+      // Paid EcoCash orders are refunded as student credit (the money is already in the business account).
+      const paidEcocash = order.payment_method === 'ecocash' && order.paid_at;
+      if (status === 'Cancelled' && order.user_id && (order.payment_method === 'credit' || paidEcocash)) {
         const refundCents = Math.round(Number(order.total) * 100);
         await transaction.run(
           'UPDATE users SET wallet_balance_cents = wallet_balance_cents + ? WHERE id = ?',
@@ -3406,27 +3668,7 @@ app.patch('/api/orders/:id/status', requireCashierOrAdminApi, async (req, res) =
         );
       }
       if (status === 'Cancelled') {
-        const reservation = await transaction.get(
-          "SELECT id FROM stock_movements WHERE order_id = ? AND type = 'order' LIMIT 1",
-          [order.id]
-        );
-        if (reservation) {
-          const items = await transaction.all(
-            'SELECT menu_item_id, quantity FROM order_items WHERE order_id = ?',
-            [order.id]
-          );
-          for (const item of items) {
-            await transaction.run(
-              'UPDATE menu_items SET stock_quantity = stock_quantity + ? WHERE id = ?',
-              [item.quantity, item.menu_item_id]
-            );
-            await transaction.run(
-              `INSERT INTO stock_movements (menu_item_id, quantity_change, type, order_id, created_by)
-               VALUES (?, ?, 'restock', ?, ?)`,
-              [item.menu_item_id, item.quantity, order.id, req.accountUser.id]
-            );
-          }
-        }
+        await releaseOrderStock(transaction, order.id, req.accountUser.id);
       }
       return transaction.get('SELECT * FROM orders WHERE id = ?', [req.params.id]);
     });
@@ -3597,6 +3839,7 @@ async function startServer() {
   } catch (error) {
     console.error('Unable to start phone reminders:', error);
   }
+  setInterval(sweepEcocashPayments, 60 * 1000).unref();
   app.listen(PORT, HOST, () => {
     console.log(`Server running on http://localhost:${PORT}`);
     console.log(`Network access: http://YOUR_PC_IP:${PORT}`);
