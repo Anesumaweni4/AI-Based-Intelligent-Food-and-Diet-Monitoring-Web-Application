@@ -5779,3 +5779,144 @@
 }
 @keyframes ecocashSpin { to { transform: rotate(360deg); } }
 @media (prefers-reduced-motion: reduce) { .ecocash-spinner { animation-duration: 2.5s; } }
+
+/* ---------------------------------------------------------------------------
+   Checkout: payment choice sheet
+   --------------------------------------------------------------------------- */
+.pay-dialog { width: min(460px, calc(100vw - 24px)); }
+.pay-dialog .pay-sheet { padding: 22px 22px 18px; }
+.pay-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; }
+.pay-head .eyebrow { margin: 0 0 4px; }
+.pay-head h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: clamp(1.45rem, 4.5vw, 1.75rem);
+  line-height: 1.15;
+  letter-spacing: -0.01em;
+  color: var(--ink);
+}
+.pay-close {
+  flex: none;
+  display: grid;
+  place-items: center;
+  width: 38px;
+  height: 38px;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--card);
+  color: var(--muted-ink);
+  cursor: pointer;
+}
+.pay-close svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; }
+.pay-close:hover { color: var(--ink); border-color: var(--line-strong); }
+.pay-close:focus-visible { outline: none; box-shadow: var(--ring); }
+
+.pay-total {
+  display: grid;
+  grid-template-columns: 1fr auto;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin: 16px 0 6px;
+  padding: 14px 16px;
+  border-radius: 16px;
+  background: linear-gradient(135deg, #3a2a22, #241813);
+  color: #fbf6ef;
+}
+.pay-total span { font-size: 0.82rem; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase; opacity: 0.75; }
+.pay-total strong { grid-row: span 2; font-family: var(--font-display); font-size: 1.9rem; font-weight: 600; line-height: 1; }
+.pay-total small { font-size: 0.86rem; opacity: 0.85; }
+
+.pay-intro { margin: 12px 2px 10px; color: var(--muted-ink); font-size: 0.9rem; }
+
+.pay-options { display: grid; gap: 10px; }
+.pay-option {
+  --tone: var(--terracotta);
+  --tone-bg: #f8e9e2;
+  display: grid;
+  grid-template-columns: auto 1fr auto auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  padding: 12px 14px;
+  border: 1.5px solid var(--line);
+  border-radius: 16px;
+  background: var(--card);
+  color: var(--ink);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+.pay-option[data-tone="ecocash"] { --tone: #1f5fa8; --tone-bg: #e4eef9; }
+.pay-option[data-tone="cash"] { --tone: var(--ok); --tone-bg: #e7f2ea; }
+.pay-option[data-tone="credit"] { --tone: var(--terracotta); --tone-bg: #f8e9e2; }
+.pay-option[data-tone="monthly"] { --tone: #7a5a1e; --tone-bg: #fbf0d9; }
+.pay-option:hover:not(:disabled) {
+  border-color: var(--tone);
+  box-shadow: 0 8px 22px rgba(36, 24, 19, 0.08);
+  transform: translateY(-1px);
+}
+.pay-option:focus-visible { outline: none; border-color: var(--tone); box-shadow: 0 0 0 4px var(--tone-bg); }
+.pay-option:active:not(:disabled) { transform: translateY(0); }
+.pay-icon {
+  display: grid;
+  place-items: center;
+  width: 46px;
+  height: 46px;
+  border-radius: 14px;
+  background: var(--tone-bg);
+  color: var(--tone);
+}
+.pay-icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.pay-text { display: grid; gap: 2px; min-width: 0; }
+.pay-text strong { font-size: 1.02rem; font-weight: 700; }
+.pay-text small { color: var(--muted-ink); font-size: 0.85rem; line-height: 1.35; }
+.pay-text small #payment-credit-balance { color: var(--ink); font-weight: 700; }
+.pay-badge {
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: var(--tone);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+}
+.pay-chevron { width: 18px; height: 18px; fill: none; stroke: var(--line-strong); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
+.pay-option:hover:not(:disabled) .pay-chevron { stroke: var(--tone); }
+.pay-option[data-tone="ecocash"] { border-color: #c9dcf1; background: linear-gradient(180deg, #fbfdff, #fff); }
+.pay-option:disabled { cursor: not-allowed; opacity: 0.62; background: #faf7f3; }
+.pay-option.is-short .pay-text small { color: #8f2a1d; }
+.pay-option.is-short .pay-text small #payment-credit-balance { color: #8f2a1d; }
+
+.pay-back {
+  margin-top: 4px;
+  padding: 12px;
+  border: 0;
+  border-radius: 12px;
+  background: transparent;
+  color: var(--muted-ink);
+  font: inherit;
+  font-weight: 700;
+  cursor: pointer;
+}
+.pay-back:hover { color: var(--ink); background: #f4ede4; }
+.pay-back:focus-visible { outline: none; box-shadow: var(--ring); }
+
+/* EcoCash steps inside the sheet */
+.pay-sheet .ecocash-panel .submit-btn,
+.pay-sheet .ecocash-waiting .admin-gate-cancel { width: 100%; }
+.pay-sheet .ecocash-panel #ecocash-send { background: #1f5fa8; background-image: none; box-shadow: none; }
+.pay-sheet .ecocash-panel #ecocash-send:hover { background: #184d8a; }
+.pay-sheet .ecocash-panel input:focus { outline: none; border-color: #1f5fa8; box-shadow: 0 0 0 4px #e4eef9; }
+
+@media (max-width: 420px) {
+  .pay-dialog .pay-sheet { padding: 18px 14px 14px; }
+  .pay-option { gap: 10px; padding: 11px 12px; }
+  .pay-icon { width: 40px; height: 40px; border-radius: 12px; }
+  .pay-badge { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .pay-option { transition: none; }
+  .pay-option:hover:not(:disabled) { transform: none; }
+}

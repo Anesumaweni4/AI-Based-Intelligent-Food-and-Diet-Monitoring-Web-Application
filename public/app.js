@@ -949,12 +949,14 @@ fetch('/api/payments/options')
   .then((options) => {
     if (ecocashChoiceButton && options.ecocash) {
       ecocashChoiceButton.hidden = false;
-      paymentChoiceIntro.textContent = 'Pay now with EcoCash, or choose cash, saved student credit, or month-end billing if your account has been approved.';
     }
   })
   .catch(() => {});
 
 function showPaymentStep(step) {
+  document.getElementById('payment-choice-title').textContent = step === 'choose'
+    ? 'How would you like to pay?'
+    : 'Pay with EcoCash';
   paymentChoiceActions.hidden = step !== 'choose';
   paymentChoiceIntro.hidden = step !== 'choose';
   ecocashPanel.hidden = step !== 'number';
@@ -972,6 +974,30 @@ function cartTotalText() {
   const fee = isDeliverySelected() ? deliveryFeeCents / 100 : 0;
   return formatCurrency(items + fee);
 }
+
+// Order total, item count, and whether student credit covers it.
+function updatePaymentChoices() {
+  const itemCount = cart.reduce((sum, item) => sum + item.quantity, 0);
+  const subtotal = cart.reduce((sum, item) => sum + Number(item.price || 0) * item.quantity, 0);
+  const delivery = isDeliverySelected();
+  const fee = delivery ? deliveryFeeCents / 100 : 0;
+  const totalCents = Math.round((subtotal + fee) * 100);
+  document.getElementById('payment-order-total').textContent = formatCurrency(totalCents / 100);
+  document.getElementById('payment-order-summary').textContent =
+    `${itemCount} item${itemCount === 1 ? '' : 's'} · ${delivery ? `delivery (${formatCurrency(fee)} fee included)` : 'pickup'}`;
+  document.getElementById('payment-cash-hint').textContent = delivery
+    ? 'Pay the rider in cash when your food arrives'
+    : 'Pay at the counter when you collect';
+  const creditButton = paymentChoiceDialog.querySelector('[data-payment-method="credit"]');
+  const enough = accountBalanceCents >= totalCents;
+  creditButton.disabled = !enough;
+  creditButton.classList.toggle('is-short', !enough);
+  document.getElementById('payment-credit-hint').textContent = enough
+    ? `available · ${formatCredit(accountBalanceCents - totalCents)} left after this order`
+    : `available · not enough for this order`;
+}
+
+document.getElementById('payment-choice-x').addEventListener('click', () => paymentChoiceDialog.close());
 
 function openEcocashStep() {
   const phone = document.getElementById('phone').value.replace(/\s+/g, '');
@@ -1090,6 +1116,7 @@ orderForm.addEventListener('submit', (event) => {
     return;
   }
   paymentCreditBalanceEl.textContent = formatCredit(accountBalanceCents);
+  updatePaymentChoices();
   if (ecocashWatch) {
     showPaymentStep('waiting');
   } else {
