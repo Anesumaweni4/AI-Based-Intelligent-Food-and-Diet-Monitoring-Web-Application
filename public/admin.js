@@ -108,6 +108,7 @@ usersContainer.addEventListener('submit', async (event) => {
       if (!response.ok) throw new Error(result.message || 'Unable to update monthly billing approval.');
       const user = directoryUsers.find((entry) => Number(entry.id) === userId);
       if (user) user.monthly_account_enabled = enabled;
+      refreshAccountTags(form, user);
       status.textContent = result.message;
     } catch (error) {
       status.textContent = error.message;
@@ -138,6 +139,7 @@ usersContainer.addEventListener('submit', async (event) => {
       if (!response.ok) throw new Error(result.message || 'Unable to save WhatsApp recovery number.');
       const user = directoryUsers.find((entry) => Number(entry.id) === userId);
       if (user) user.recovery_whatsapp = phoneInput.value.trim() || null;
+      refreshAccountTags(form, user);
       status.textContent = result.message;
       confirmation.checked = false;
     } catch (error) {
@@ -164,6 +166,7 @@ usersContainer.addEventListener('submit', async (event) => {
     if (!response.ok) throw new Error(result.message || 'Unable to save recovery email.');
     const user = directoryUsers.find((entry) => Number(entry.id) === userId);
     if (user) user.email = emailInput.value.trim().toLowerCase();
+    refreshAccountTags(form, user);
     status.textContent = result.message;
   } catch (error) {
     status.textContent = error.message;
@@ -183,6 +186,7 @@ accountDialog.addEventListener('click', (event) => {
 });
 accountDialog.addEventListener('close', () => {
   activeUserFilter = null;
+  accountSearchQuery = '';
   userStatsContainer.querySelectorAll('[data-user-filter]').forEach((button) => {
     button.setAttribute('aria-expanded', 'false');
   });
@@ -338,6 +342,120 @@ function formatStockQuantity(quantity) {
   return Number(quantity).toLocaleString(undefined, { maximumFractionDigits: 3 });
 }
 
+// --- Account directory: one card per account ---
+let accountSearchQuery = '';
+
+// Quick status tags on a client's card; refreshed after each save.
+function accountTagsHtml(user) {
+  const tag = (on, onText, offText) => `<span class="acct-tag${on ? ' is-on' : ''}">${on ? onText : offText}</span>`;
+  return [
+    tag(Boolean(user.email), 'Email set', 'No recovery email'),
+    tag(Boolean(user.recovery_whatsapp), 'WhatsApp set', 'No WhatsApp'),
+    tag(Boolean(user.monthly_account_enabled), 'Monthly billing approved', 'Pays per order')
+  ].join('');
+}
+
+function refreshAccountTags(form, user) {
+  const tags = form.closest('.acct-card')?.querySelector('.acct-tags');
+  if (tags && user) tags.innerHTML = accountTagsHtml(user);
+}
+
+function renderAccountCard(user) {
+  const isStudent = user.role === 'staff';
+  const roleLabel = { admin: 'Admin', cashier: 'Cashier', rider: 'Rider' }[user.role] || 'Client';
+  const roleClass = { admin: 'admin', cashier: 'cashier', rider: 'rider' }[user.role] || 'client';
+  const id = Number(user.id);
+  const initials = String(user.full_name || '?')
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((name) => name.charAt(0))
+    .join('')
+    .toUpperCase();
+  const balance = Number(user.wallet_balance_cents || 0) / 100;
+  const searchText = [user.full_name, user.username, user.email].filter(Boolean).join(' ').toLowerCase();
+  const monthly = Boolean(user.monthly_account_enabled);
+
+  return `
+    <article class="acct-card role-${roleClass}" data-search="${escapeHtml(searchText)}">
+      <header class="acct-head">
+        <span class="admin-user-avatar acct-avatar" aria-hidden="true">${escapeHtml(initials)}</span>
+        <div class="acct-id">
+          <strong>${escapeHtml(user.full_name)}</strong>
+          <span>@${escapeHtml(user.username)}</span>
+        </div>
+        <span class="admin-user-role role-${roleClass}">${roleLabel}</span>
+        ${isStudent ? `
+          <div class="acct-balance">
+            <small>Wallet</small>
+            <strong>${formatCurrency(balance)}</strong>
+          </div>
+        ` : ''}
+      </header>
+      ${isStudent ? `
+        <div class="acct-tags">${accountTagsHtml(user)}</div>
+        <div class="acct-fields">
+          <section class="acct-field">
+            <h4>Recovery email</h4>
+            <form class="admin-user-email-form acct-form" data-user-id="${id}">
+              <label class="visually-hidden" for="recovery-email-${id}">Recovery email for ${escapeHtml(user.full_name)}</label>
+              <input id="recovery-email-${id}" type="email" maxlength="255" autocomplete="email" value="${escapeHtml(user.email || '')}" placeholder="student@example.com" required />
+              <button type="submit" class="admin-user-email-save">Save</button>
+              <span role="status" aria-live="polite"></span>
+            </form>
+          </section>
+          <section class="acct-field">
+            <h4>WhatsApp recovery</h4>
+            <form class="admin-user-whatsapp-form acct-form" data-user-id="${id}">
+              <label class="visually-hidden" for="recovery-whatsapp-${id}">WhatsApp recovery number for ${escapeHtml(user.full_name)}</label>
+              <input id="recovery-whatsapp-${id}" type="tel" maxlength="16" inputmode="tel" pattern="\\+[1-9][0-9]{7,14}" value="${escapeHtml(user.recovery_whatsapp || '')}" placeholder="+263771234567" />
+              <button type="submit" class="admin-user-email-save">Save</button>
+              <label class="admin-user-whatsapp-confirm">
+                <input type="checkbox" />
+                Confirmed with client
+              </label>
+              <span role="status" aria-live="polite"></span>
+            </form>
+          </section>
+          <section class="acct-field">
+            <h4>Monthly billing</h4>
+            <form class="admin-user-monthly-form acct-form" data-user-id="${id}">
+              <label class="visually-hidden" for="monthly-account-${id}">Monthly billing approval for ${escapeHtml(user.full_name)}</label>
+              <select id="monthly-account-${id}" name="enabled">
+                <option value="false" ${monthly ? '' : 'selected'}>Not approved</option>
+                <option value="true" ${monthly ? 'selected' : ''}>Approved</option>
+              </select>
+              <button type="submit" class="admin-user-email-save">Save</button>
+              <span role="status" aria-live="polite"></span>
+            </form>
+          </section>
+        </div>
+      ` : ''}
+    </article>
+  `;
+}
+
+function filterAccountCards() {
+  const query = accountSearchQuery.trim().toLowerCase();
+  const cards = Array.from(usersContainer.querySelectorAll('.acct-card'));
+  let shown = 0;
+  cards.forEach((card) => {
+    const visible = !query || card.dataset.search.includes(query);
+    card.hidden = !visible;
+    if (visible) shown += 1;
+  });
+  const count = document.getElementById('account-count');
+  if (count) count.textContent = query ? `${shown} of ${cards.length}` : `${cards.length} account${cards.length === 1 ? '' : 's'}`;
+  const none = document.getElementById('account-nomatch');
+  if (none) none.hidden = shown > 0;
+}
+
+usersContainer.addEventListener('input', (event) => {
+  if (event.target.id !== 'account-search') return;
+  accountSearchQuery = event.target.value;
+  filterAccountCards();
+});
+
 function renderUserDirectory() {
   const buttons = Array.from(userStatsContainer.querySelectorAll('[data-user-filter]'));
   buttons.forEach((button) => {
@@ -356,88 +474,28 @@ function renderUserDirectory() {
     : directoryUsers.filter((user) => user.role === activeUserFilter);
 
   usersContainer.setAttribute('aria-label', `${selectedButton.dataset.userLabel} account details`);
-  usersContainer.innerHTML = selectedUsers.length
-    ? `
-      <table class="admin-user-table">
-        <thead>
-          <tr>
-            <th scope="col">Account</th>
-            <th scope="col">Username</th>
-            <th scope="col">Role</th>
-            <th scope="col">Recovery email</th>
-            <th scope="col">WhatsApp recovery</th>
-            <th scope="col">Monthly billing</th>
-            <th scope="col">Wallet balance</th>
-          </tr>
-        </thead>
-        <tbody>
-          ${selectedUsers.map((user) => {
-            const roleLabel = user.role === 'admin' ? 'Admin' : user.role === 'cashier' ? 'Cashier' : 'Client';
-            const roleClass = user.role === 'admin' ? 'admin' : user.role === 'cashier' ? 'cashier' : 'client';
-            const initials = String(user.full_name || '?')
-              .trim()
-              .split(/\s+/)
-              .slice(0, 2)
-              .map((name) => name.charAt(0))
-              .join('')
-              .toUpperCase();
-            const balance = Number(user.wallet_balance_cents || 0) / 100;
-
-            return `
-              <tr>
-                <td>
-                  <div class="admin-user-table-account">
-                    <span class="admin-user-avatar" aria-hidden="true">${escapeHtml(initials)}</span>
-                    <strong>${escapeHtml(user.full_name)}</strong>
-                  </div>
-                </td>
-                <td>@${escapeHtml(user.username)}</td>
-                <td><span class="admin-user-role role-${roleClass}">${roleLabel}</span></td>
-                <td>
-                  ${user.role === 'staff' ? `
-                    <form class="admin-user-email-form" data-user-id="${Number(user.id)}">
-                      <label class="visually-hidden" for="recovery-email-${Number(user.id)}">Recovery email for ${escapeHtml(user.full_name)}</label>
-                      <input id="recovery-email-${Number(user.id)}" type="email" maxlength="255" autocomplete="email" value="${escapeHtml(user.email || '')}" placeholder="student@example.com" required />
-                      <button type="submit" class="admin-user-email-save">Save</button>
-                      <span role="status" aria-live="polite"></span>
-                    </form>
-                  ` : escapeHtml(user.email || '—')}
-                </td>
-                <td>
-                  ${user.role === 'staff' ? `
-                    <form class="admin-user-whatsapp-form" data-user-id="${Number(user.id)}">
-                      <label class="visually-hidden" for="recovery-whatsapp-${Number(user.id)}">WhatsApp recovery number for ${escapeHtml(user.full_name)}</label>
-                      <input id="recovery-whatsapp-${Number(user.id)}" type="tel" maxlength="16" inputmode="tel" pattern="\\+[1-9][0-9]{7,14}" value="${escapeHtml(user.recovery_whatsapp || '')}" placeholder="+263771234567" />
-                      <label class="admin-user-whatsapp-confirm">
-                        <input type="checkbox" />
-                        Confirmed with client
-                      </label>
-                      <button type="submit" class="admin-user-email-save">Save number</button>
-                      <span role="status" aria-live="polite"></span>
-                    </form>
-                  ` : '—'}
-                </td>
-                <td>
-                  ${user.role === 'staff' ? `
-                    <form class="admin-user-monthly-form" data-user-id="${Number(user.id)}">
-                      <label class="visually-hidden" for="monthly-account-${Number(user.id)}">Monthly billing approval for ${escapeHtml(user.full_name)}</label>
-                      <select id="monthly-account-${Number(user.id)}" name="enabled">
-                        <option value="false" ${user.monthly_account_enabled ? '' : 'selected'}>Not approved</option>
-                        <option value="true" ${user.monthly_account_enabled ? 'selected' : ''}>Approved</option>
-                      </select>
-                      <button type="submit" class="admin-user-email-save">Save</button>
-                      <span role="status" aria-live="polite"></span>
-                    </form>
-                  ` : '—'}
-                </td>
-                <td class="admin-user-table-balance">${user.role === 'staff' ? formatCurrency(balance) : '—'}</td>
-              </tr>
-            `;
-          }).join('')}
-        </tbody>
-      </table>
-    `
-    : '<div class="empty-state">No accounts in this category yet.</div>';
+  if (!selectedUsers.length) {
+    usersContainer.innerHTML = '<div class="empty-state">No accounts in this category yet.</div>';
+  } else {
+    const rank = { staff: 0, cashier: 1, rider: 2, admin: 3 };
+    const ordered = [...selectedUsers].sort((a, b) => (rank[a.role] ?? 0) - (rank[b.role] ?? 0)
+      || String(a.full_name || '').localeCompare(String(b.full_name || '')));
+    usersContainer.innerHTML = `
+      <div class="acct-toolbar">
+        <label class="acct-search">
+          <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+          <span class="visually-hidden">Search accounts</span>
+          <input type="search" id="account-search" placeholder="Search by name, username or email" autocomplete="off" value="${escapeHtml(accountSearchQuery)}" />
+        </label>
+        <span class="acct-count" id="account-count"></span>
+      </div>
+      <div class="acct-list">
+        ${ordered.map(renderAccountCard).join('')}
+      </div>
+      <p class="acct-nomatch" id="account-nomatch" hidden>No accounts match your search.</p>
+    `;
+    filterAccountCards();
+  }
   if (!accountDialog.open) accountDialog.showModal();
 }
 

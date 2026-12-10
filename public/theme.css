@@ -6041,3 +6041,143 @@ input.visually-hidden {
     font-size: 0.92rem;
   }
 }
+
+/* ---------- Account directory: one card per account ---------- */
+.notice-dialog.admin-account-dialog { width: min(1040px, calc(100% - 28px)); }
+.admin-account-dialog .order-list.admin-user-directory { display: block; overflow: visible; }
+
+.acct-toolbar {
+  position: sticky;
+  top: -18px;
+  z-index: 2;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px;
+  margin: 0 -4px 14px;
+  padding: 8px 4px 10px;
+  background: #f5f1ea;
+}
+.acct-search {
+  display: flex;
+  flex: 1 1 280px;
+  align-items: center;
+  gap: 10px;
+  padding: 0 14px;
+  border: 1px solid #e0d2c2;
+  border-radius: 14px;
+  background: #fff;
+  transition: border-color 0.15s ease, box-shadow 0.15s ease;
+}
+.acct-search:focus-within { border-color: var(--terracotta); box-shadow: 0 0 0 3px rgba(162, 74, 48, 0.12); }
+.acct-search .icon { width: 18px; height: 18px; flex: none; fill: none; stroke: var(--muted-ink); stroke-width: 2; stroke-linecap: round; }
+.acct-search input { width: 100%; min-width: 0; padding: 12px 0; border: 0; outline: none; background: transparent; color: var(--ink); font: inherit; font-size: 1rem; }
+.acct-count { color: var(--muted-ink); font-size: 0.88rem; font-weight: 700; }
+
+.acct-list { display: grid; gap: 12px; }
+.acct-card {
+  display: grid;
+  gap: 12px;
+  padding: 16px 18px;
+  border: 1px solid #e6d9ca;
+  border-radius: 18px;
+  background: #fffdf9;
+  box-shadow: 0 1px 2px rgba(45, 27, 18, 0.04);
+}
+.acct-card[hidden] { display: none; }
+
+.acct-head { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.acct-avatar.admin-user-avatar { width: 44px; height: 44px; flex: none; font-size: 0.95rem; }
+.acct-id { display: grid; flex: 1 1 180px; min-width: 0; gap: 2px; }
+.acct-id strong { overflow: hidden; color: var(--ink); font-size: 1.02rem; text-overflow: ellipsis; white-space: nowrap; }
+.acct-id span { overflow: hidden; color: var(--muted-ink); font-size: 0.86rem; text-overflow: ellipsis; white-space: nowrap; }
+.acct-balance { display: grid; justify-items: end; min-width: 88px; padding-left: 14px; border-left: 1px solid var(--line); }
+.acct-balance small { color: var(--muted-ink); font-size: 0.72rem; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; }
+.acct-balance strong { color: var(--ink); font-family: var(--font-display); font-size: 1.3rem; font-weight: 600; }
+
+.acct-tags { display: flex; flex-wrap: wrap; gap: 6px; }
+.acct-tag {
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: #f3ece4;
+  color: var(--muted-ink);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+.acct-tag.is-on { background: #e5f2e8; color: #2f6b43; }
+
+.acct-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px dashed #e2d4c4;
+}
+.acct-field { display: grid; align-content: start; gap: 6px; min-width: 0; }
+.acct-field h4 { margin: 0; color: var(--muted-ink); font-family: inherit; font-size: 0.74rem; font-weight: 800; letter-spacing: 0.05em; text-transform: uppercase; }
+
+.acct-card .acct-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+}
+.acct-card .acct-form input[type="email"],
+.acct-card .acct-form input[type="tel"],
+.acct-card .acct-form select {
+  width: 100%;
+  min-width: 0;
+  height: 40px;
+  padding: 0 12px;
+  border: 1px solid #e0d2c2;
+  border-radius: 10px;
+  background: #fff;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.92rem;
+}
+.acct-card .acct-form input:focus,
+.acct-card .acct-form select:focus { border-color: var(--terracotta); outline: none; box-shadow: 0 0 0 3px rgba(162, 74, 48, 0.12); }
+.acct-card .acct-form button {
+  height: 40px;
+  padding: 0 14px;
+  border: 0;
+  border-radius: 10px;
+  background: var(--terracotta);
+  color: #fff;
+  font: inherit;
+  font-size: 0.88rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+.acct-card .acct-form button:hover { background: var(--terracotta-dark); }
+.acct-card .acct-form button:disabled { opacity: 0.6; cursor: wait; }
+.acct-card .admin-user-whatsapp-confirm {
+  display: flex;
+  grid-column: 1 / -1;
+  align-items: center;
+  gap: 6px;
+  margin: 0;
+  color: var(--muted-ink);
+  font-size: 0.8rem;
+}
+.acct-card .acct-form [role="status"] { grid-column: 1 / -1; color: #2f6b43; font-size: 0.8rem; }
+.acct-card .acct-form [role="status"]:empty { display: none; }
+.acct-card .acct-form [role="status"].error { color: #b42318; }
+
+.acct-note { margin: 0; color: var(--muted-ink); font-size: 0.86rem; }
+.acct-nomatch { margin: 16px 0 4px; color: var(--muted-ink); text-align: center; }
+
+@media (max-width: 860px) {
+  .acct-fields { grid-template-columns: minmax(0, 1fr); }
+}
+@media (max-width: 520px) {
+  .acct-card { padding: 14px; }
+  .acct-balance { padding-left: 0; border-left: 0; justify-items: start; }
+  .acct-search input { font-size: 16px; }
+}
+/* Staff accounts have no settings, so their cards stay one compact row */
+.acct-card:not(.role-client) { padding-block: 12px; background: #faf6f0; }
+.acct-card:not(.role-client) .acct-avatar.admin-user-avatar { width: 36px; height: 36px; font-size: 0.82rem; }
+.admin-user-role.role-rider { background: #e7eef8; color: #2d5585; }
