@@ -239,7 +239,20 @@ orderDialogContent.addEventListener('click', async (event) => {
     if (!response.ok) throw new Error(result.message || 'Unable to update order status.');
 
     const updatedOrder = result.order;
-    if (activeOrderDetails && Number(activeOrderDetails.id) === Number(updatedOrder.id)) {
+    // "Mark collected" and "Release to rider" finish the job here, so close the
+    // dialog straight away; "Start preparing" keeps it open for the next step.
+    const finished = ['Collected', 'Ready for Pickup'].includes(updatedOrder.status);
+    if (finished) {
+      if (orderDialog.open) orderDialog.close();
+      activeOrderDetails = null;
+      const done = updatedOrder.status === 'Collected'
+        ? `Order #${Number(updatedOrder.id)} marked collected.`
+        : `Order #${Number(updatedOrder.id)} released to the riders.`;
+      loadOrders().then(() => {
+        adminOrderResultsMessage.classList.remove('error');
+        adminOrderResultsMessage.textContent = `${done} ${adminOrderResultsMessage.textContent}`;
+      });
+    } else if (activeOrderDetails && Number(activeOrderDetails.id) === Number(updatedOrder.id)) {
       activeOrderDetails.status = updatedOrder.status;
       showOrderDetails(activeOrderDetails, result.message);
     }
