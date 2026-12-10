@@ -10,7 +10,7 @@
 
   const $ = (id) => document.getElementById(id);
   const screens = ['setup', 'welcome', 'menu', 'review', 'done'];
-  const state = { dining: null, menu: [], cart: new Map(), current: null, placing: false, category: null };
+  const state = { dining: null, menu: [], cart: new Map(), current: null, placing: false, category: null, query: '' };
   let idleTimer = null;
   let idleCountdown = null;
   let doneCountdown = null;
@@ -102,7 +102,7 @@
       rail.innerHTML = cats.map((cat) => `<button type="button" class="category-btn" data-cat="${escapeHtml(cat)}"><span>${escapeHtml(cat)}</span></button>`).join('');
     }
     rail.querySelectorAll('.category-btn').forEach((button) => {
-      const active = button.dataset.cat === state.category;
+      const active = !state.query && button.dataset.cat === state.category;
       button.classList.toggle('is-active', active);
       if (active) button.setAttribute('aria-current', 'page');
       else button.removeAttribute('aria-current');
@@ -110,7 +110,54 @@
     renderCategoryCounts();
   }
 
+  // ---------- Search ----------
+  function normalise(text) {
+    return String(text || '').toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+  }
+
+  function searchResults(query) {
+    const words = normalise(query).split(' ').filter(Boolean);
+    if (!words.length) return [];
+    return state.menu
+      .map((item) => {
+        const name = normalise(item.name);
+        const haystack = `${name} ${normalise(item.category)} ${normalise(item.description)}`;
+        if (!words.every((word) => haystack.includes(word))) return null;
+        // Names that start with the search come first, then other name matches.
+        const score = (name.startsWith(words[0]) ? 0 : 1) + (words.every((word) => name.includes(word)) ? 0 : 2);
+        return { item, score };
+      })
+      .filter(Boolean)
+      .sort((a, b) => (b.item.stock > 0) - (a.item.stock > 0) || a.score - b.score || a.item.name.localeCompare(b.item.name))
+      .map((entry) => entry.item);
+  }
+
+  function renderSearch() {
+    const query = state.query.trim();
+    const results = searchResults(query);
+    const available = results.filter((m) => m.stock > 0).length;
+    $('menu-main').innerHTML = `<section class="menu-section">
+      <h2>Results for “${escapeHtml(query)}”</h2>
+      ${results.length
+        ? `<p class="menu-section-note">${results.length} found${available < results.length ? ` · ${available} available` : ''}</p>
+           <div class="menu-grid">${results.map(renderItem).join('')}</div>`
+        : `<p class="menu-empty-search">Nothing matches “${escapeHtml(query)}”. Try another word, or pick a section above.</p>`}
+    </section>`;
+  }
+
+  function setQuery(value) {
+    state.query = String(value || '').slice(0, 40);
+    const input = $('menu-search');
+    if (input.value !== state.query) input.value = state.query;
+    $('menu-search-clear').hidden = !state.query;
+    renderRail(categories());
+    if (state.query.trim()) renderSearch();
+    else renderItems();
+    $('menu-main').scrollTop = 0;
+  }
+
   function renderItems() {
+    if (state.query.trim()) { renderSearch(); return; }
     const items = state.menu.filter((m) => m.category === state.category)
       .sort((a, b) => (b.stock > 0) - (a.stock > 0)); // available meals first
     const available = items.filter((m) => m.stock > 0).length;
@@ -141,6 +188,11 @@
   function selectCategory(cat) {
     if (!cat) return;
     state.category = cat;
+    if (state.query) {
+      state.query = '';
+      $('menu-search').value = '';
+      $('menu-search-clear').hidden = true;
+    }
     renderRail(categories());
     renderItems();
     $('menu-main').scrollTop = 0;
@@ -274,6 +326,9 @@
     state.cart.clear();
     state.dining = null;
     state.category = null;
+    state.query = '';
+    $('menu-search').value = '';
+    $('menu-search-clear').hidden = true;
     $('customer-name').value = '';
     $('checkout-form').querySelector('.form-error').textContent = '';
     clearInterval(doneCountdown);
@@ -374,6 +429,17 @@
     if (inc) changeQty(Number(inc.dataset.inc), 1);
     else if (dec) changeQty(Number(dec.dataset.dec), -1);
     else if (dining) startOrder(dining.dataset.dining);
+  });
+
+  // Search box: results update as the customer types.
+  $('menu-search').addEventListener('input', (event) => setQuery(event.target.value));
+  $('menu-search').addEventListener('keydown', (event) => {
+    if (event.key === 'Enter') { event.preventDefault(); event.target.blur(); }
+    if (event.key === 'Escape') setQuery('');
+  });
+  $('menu-search-clear').addEventListener('click', () => {
+    setQuery('');
+    $('menu-search').focus();
   });
 
   // Category chips listen on the row itself.
