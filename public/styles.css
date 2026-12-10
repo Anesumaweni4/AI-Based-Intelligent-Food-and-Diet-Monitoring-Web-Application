@@ -102,7 +102,7 @@ nav {
   background-color: #f2d8b8;
   background-image:
     linear-gradient(100deg, rgba(255, 248, 237, 0.88) 0%, rgba(255, 244, 227, 0.76) 50%, rgba(232, 194, 154, 0.54) 100%),
-    url("hero-food.png");
+    url("hero-food.jpg");
   background-position: center;
   background-size: cover;
 }
@@ -3501,7 +3501,7 @@ nav {
   padding: 74px 0;
   background-image:
     linear-gradient(100deg, rgba(255, 248, 237, 0.9) 0%, rgba(255, 244, 227, 0.78) 52%, rgba(93, 52, 33, 0.3) 100%),
-    url("hero-food.png");
+    url("hero-food.jpg");
   background-position: center;
 }
 

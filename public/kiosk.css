@@ -71,7 +71,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .screen-welcome { background: var(--ink); color: #fff; }
 .welcome-photo {
   flex: 1 1 50%;
-  background: url("/hero-food.png") center / cover no-repeat;
+  background: url("/hero-food.jpg") center / cover no-repeat;
   -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
   mask-image: linear-gradient(to bottom, #000 60%, transparent);
   opacity: .9;

@@ -63,7 +63,7 @@
   gap: 40px;
   padding: 40px clamp(28px, 4vw, 56px);
   color: #fff;
-  background: var(--ink) url("hero-food.png") center / cover no-repeat;
+  background: var(--ink) url("hero-food.jpg") center / cover no-repeat;
 }
 
 .auth-visual::before {

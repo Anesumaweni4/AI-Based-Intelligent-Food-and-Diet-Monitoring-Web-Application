@@ -27,6 +27,9 @@ This project is a simple web-based food ordering system designed for small and m
 - Admins see anonymous diet insights: eating-pattern counts, risk levels, the most common concerns and the average daily score
 - The hourly activity check-in saves the student's minutes of activity; students can also connect Fitbit to view daily steps and resting heart rate
 - Students can request password reset links by email; administrators can assign recovery email addresses to existing student accounts
+- Self-order kiosk for walk-in customers without an account (`/kiosk.html` on a tablet in the restaurant): pick eat in or takeaway, browse one section at a time or search the whole menu, and pay at the counter
+- EcoCash at checkout through Paynow: the order waits for the payment and only reaches the kitchen once Paynow confirms it (hidden until the Paynow keys are set)
+- The kitchen screen and admin load today's orders plus any still in progress, with older days by date; new orders chime and flash on the kitchen screen
 
 ## Tech Stack
 
@@ -196,10 +199,13 @@ To use MySQL instead, open MySQL Workbench or your MySQL command line and create
 
 ## Project Pages
 
-- Login page: http://localhost:3000/
+- Login page: http://localhost:3000/login.html
 - Customer home page: http://localhost:3000/home.html
-- Restaurant dashboard: http://localhost:3000/restaurant.html
-- Delivery dashboard: http://localhost:3000/delivery.html
+- Diet monitoring: http://localhost:3000/diet-monitoring.html
+- Kitchen screen (orders board): http://localhost:3000/restaurant.html
+- Cashier: http://localhost:3000/cashier.html
+- Rider app (Kitchen Runner): http://localhost:3000/rider.html
+- Self-order kiosk: http://localhost:3000/kiosk.html
 - Admin dashboard: http://localhost:3000/admin.html
 
 ## Database
@@ -380,6 +386,10 @@ Signed-in students can open **Give feedback** on the home page, choose a topic, 
 4. The student sees status messages in **Your Orders**; the page checks for updates every five seconds.
 5. Once the student collects a pickup order, staff selects **Mark Collected**. The student sees a collection message and the order remains marked **Collected**, not **Pending**.
 6. Admin can view system summaries.
+
+## EcoCash payments (Paynow)
+
+EcoCash at checkout uses a Paynow merchant account. Set `PAYNOW_INTEGRATION_ID` and `PAYNOW_INTEGRATION_KEY` (and, while the integration is in Paynow's test mode, `PAYNOW_AUTH_EMAIL` with the merchant account's email). With these empty, the EcoCash option is hidden. Paid EcoCash orders that the kitchen cancels are refunded as student credit.
 
 ## Notes
 
