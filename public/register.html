@@ -76,14 +76,14 @@
                 <label for="registerName">Full name</label>
                 <div class="input-shell">
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 21c0-4 3.6-7 8-7s8 3 8 7"/></svg>
-                  <input id="registerName" type="text" autocomplete="name" placeholder="Your full name" required />
+                  <input id="registerName" type="text" autocomplete="name" placeholder="Your full name" minlength="2" maxlength="100" required />
                 </div>
               </div>
               <div class="field-group">
                 <label for="registerUsername">Username</label>
                 <div class="input-shell">
                   <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M16 12v1.5a2.5 2.5 0 0 0 5 0V12a9 9 0 1 0-3.5 7.1"/></svg>
-                  <input id="registerUsername" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Choose a username" required />
+                  <input id="registerUsername" type="text" autocomplete="username" autocapitalize="none" spellcheck="false" placeholder="Choose a username" minlength="3" maxlength="40" pattern="[A-Za-z0-9._\-]{3,40}" title="3 to 40 letters or numbers; you can also use . _ and -" required />
                 </div>
               </div>
               <div class="field-group">

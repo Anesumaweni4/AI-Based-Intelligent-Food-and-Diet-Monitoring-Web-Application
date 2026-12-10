@@ -12,6 +12,21 @@ const delivery = require('./delivery');
 
 const app = express();
 app.disable('x-powered-by');
+
+// Browser security headers. The policy only limits framing, plugins, <base> and
+// form targets, so the pages' own scripts, fonts and map tiles keep working.
+app.use((req, res, next) => {
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('X-Frame-Options', 'SAMEORIGIN');
+  res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
+  res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; object-src 'none'; base-uri 'self'; form-action 'self'");
+  res.setHeader('Permissions-Policy', 'geolocation=(self), camera=(), microphone=(), payment=()');
+  res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
+  if (process.env.NODE_ENV === 'production' || process.env.RENDER) {
+    res.setHeader('Strict-Transport-Security', 'max-age=15552000');
+  }
+  next();
+});
 // Trust the reverse proxy in front of the app so req.ip is the visitor's
 // address (used by the login lockout and rate limits). On a VPS behind Nginx
 // set TRUST_PROXY=loopback; on Render one proxy hop is trusted automatically.
@@ -768,6 +783,26 @@ app.use((req, res, next) => {
 app.get('/cashier-login.html', (req, res) => {
   res.redirect('/login.html');
 });
+// Pages that need a login are checked by the routes below. The same page can be
+// asked for in other spellings (/%68ome.html, /HOME.html, //home.html/), which
+// would skip those checks and reach the static files directly, so every
+// spelling is sent to the one checked address first.
+const PROTECTED_PAGES = new Set(['admin.html', 'cashier.html', 'restaurant.html', 'rider.html', 'home.html', 'diet-monitoring.html']);
+app.use((req, res, next) => {
+  if (req.method !== 'GET' && req.method !== 'HEAD') return next();
+  let decoded;
+  try {
+    decoded = decodeURIComponent(req.path);
+  } catch {
+    return res.status(400).send('Bad request');
+  }
+  const page = decoded.replace(/^\/+|\/+$/g, '').toLowerCase();
+  if (PROTECTED_PAGES.has(page) && req.path !== `/${page}`) {
+    const query = req.originalUrl.includes('?') ? req.originalUrl.slice(req.originalUrl.indexOf('?')) : '';
+    return res.redirect(`/${page}${query}`);
+  }
+  next();
+});
 // Browser caching: pages, scripts, styles and the service worker are always
 // re-checked with the server (a quick 304 when nothing changed), so phones never
 // keep an old version after a deploy. Photos and icons may be kept for a day.
@@ -854,26 +889,39 @@ app.get('/api/health', (req, res) => {
 
 app.post('/api/auth/logout', async (req, res) => {
   try {
-    const user = await getAuthenticatedAdmin(req);
-    if (user) {
-      await run('UPDATE users SET session_version = session_version + 1 WHERE id = ?', [user.id]);
+    // Ending the session on the server (not just deleting the cookie) means a
+    // copied cookie stops working too, for students, cashiers and riders as well.
+    const admin = await getAuthenticatedAdmin(req);
+    const account = await getAuthenticatedAccount(req);
+    for (const user of [admin, account]) {
+      if (user) {
+        await run('UPDATE users SET session_version = session_version + 1 WHERE id = ?', [user.id]);
+      }
     }
     clearAdminSessionCookie(req, res);
     clearAccountSessionCookie(req, res);
     res.json({ message: 'Logged out.' });
   } catch (error) {
-    console.error('Error logging out administrator:', error);
-    res.status(500).json({ message: 'Unable to safely end the administrator session.' });
+    console.error('Error logging out:', error);
+    res.status(500).json({ message: 'Unable to safely end the session.' });
   }
 });
 
 app.post('/api/auth/register', async (req, res) => {
   try {
-    const { fullName, username, password } = req.body;
+    const fullName = typeof req.body.fullName === 'string' ? req.body.fullName.replace(/\s+/g, ' ').trim() : '';
+    const username = typeof req.body.username === 'string' ? req.body.username.trim() : '';
+    const { password } = req.body;
     const email = normalizeEmail(req.body.email);
 
     if (!fullName || !username || !password || !email) {
       return res.status(400).json({ message: 'Full name, username, email, and password are required.' });
+    }
+    if (fullName.length < 2 || fullName.length > 100) {
+      return res.status(400).json({ message: 'Enter your full name (2 to 100 characters).' });
+    }
+    if (!/^[A-Za-z0-9._-]{3,40}$/.test(username)) {
+      return res.status(400).json({ message: 'Choose a username of 3 to 40 letters or numbers (you can also use . _ and -).' });
     }
     if (!isValidEmail(email)) {
       return res.status(400).json({ message: 'Enter a valid email address.' });
@@ -1792,13 +1840,33 @@ app.post('/api/reminders/weekly', requireStudentApi, async (req, res) => {
 // Lets a free cron service (e.g. cron-job.org) wake the server so reminders are
 // still sent when the free hosting plan has put it to sleep. Sending is
 // idempotent: each reminder goes out at most once a day.
+// With REMINDER_CRON_SECRET set, only callers with the key are accepted. Without
+// it, anyone may wake the server, but the job runs at most once a minute and the
+// reply says nothing about it.
+let lastOpenReminderTick = 0;
 app.all('/api/reminders/tick', async (req, res) => {
-  const secret = process.env.REMINDER_CRON_SECRET;
-  if (secret && req.query.key !== secret && req.get('X-Cron-Key') !== secret) {
-    return res.status(401).json({ message: 'Invalid cron key.' });
+  try {
+    const secret = process.env.REMINDER_CRON_SECRET;
+    if (secret) {
+      const provided = String(req.query.key || req.get('X-Cron-Key') || '');
+      const expected = Buffer.from(secret);
+      const given = Buffer.from(provided);
+      if (given.length !== expected.length || !crypto.timingSafeEqual(given, expected)) {
+        return res.status(401).json({ message: 'Invalid cron key.' });
+      }
+      const result = await reminders.safeTick();
+      return res.json({ ok: true, ...(result || { busy: true }) });
+    }
+    if (Date.now() - lastOpenReminderTick < 55 * 1000) {
+      return res.json({ ok: true });
+    }
+    lastOpenReminderTick = Date.now();
+    await reminders.safeTick();
+    res.json({ ok: true });
+  } catch (error) {
+    console.error('Error running the reminder tick:', error);
+    res.status(500).json({ message: 'Unable to run reminders right now.' });
   }
-  const result = await reminders.safeTick();
-  res.json({ ok: true, ...(result || { busy: true }) });
 });
 
 app.put('/api/diet/body-goal', requireStudentApi, async (req, res) => {
@@ -3047,6 +3115,9 @@ app.post('/api/orders', requireStudentApi, async (req, res) => {
     if (typeof phone !== 'string' || !phone.trim() || !Array.isArray(items) || items.length === 0) {
       return res.status(400).json({ message: 'Please complete the form and select at least one item.' });
     }
+    if (!/^\+?[0-9][0-9 -]{6,18}$/.test(phone.trim())) {
+      return res.status(400).json({ message: 'Enter a valid phone number, for example 0771 234 567 or +263 771 234 567.' });
+    }
 
     if (isDelivery && (typeof address !== 'string' || address.trim().length < 3)) {
       return res.status(400).json({ message: 'Enter the name of your residence for delivery.' });
@@ -3435,10 +3506,29 @@ app.post('/api/admin/deliveries/:id/rider', async (req, res) => {
   }
 });
 
-app.get('*', (req, res) => {
-  const fileName = req.path.replace(/^\//, '');
-  const safeFilePath = path.join(__dirname, 'public', fileName || 'login.html');
-  res.sendFile(safeFilePath);
+// Anything not matched above: a plain "not found" (no server details).
+app.use((req, res) => {
+  if (req.path.startsWith('/api/')) {
+    return res.status(404).json({ message: 'Not found.' });
+  }
+  res.status(404).sendFile(path.join(__dirname, 'public', '404.html'));
+});
+
+// Last safety net for unexpected errors (for example broken JSON in a request):
+// a short message for the browser, the details only in the server log.
+// eslint-disable-next-line no-unused-vars
+app.use((error, req, res, next) => {
+  const status = Number(error.status || error.statusCode) || 500;
+  if (status >= 500) console.error('Unhandled error:', error);
+  const message = status === 400 && error.type === 'entity.parse.failed'
+    ? 'The request could not be read. Please try again.'
+    : status === 413 ? 'That request is too large.'
+      : status < 500 ? 'The request could not be completed.' : 'Something went wrong. Please try again.';
+  if (res.headersSent) return next(error);
+  if (req.path.startsWith('/api/') || req.is('application/json')) {
+    return res.status(status).json({ message });
+  }
+  res.status(status).type('text/plain').send(message);
 });
 
 async function startServer() {

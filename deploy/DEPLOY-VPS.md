@@ -119,7 +119,7 @@ access token, or copy the project up with `scp` instead.)
 
 Generate the secrets. Copy each output into the `.env` file in the next step:
 ```bash
-# SESSION_SECRET
+# SESSION_SECRET (run it again for REMINDER_CRON_SECRET)
 node -e "console.log(require('crypto').randomBytes(48).toString('hex'))"
 # VAPID keys for phone reminders (publicKey and privateKey)
 node -e "console.log(require('web-push').generateVAPIDKeys())"
@@ -135,7 +135,7 @@ nano .env
 ```
 Fill in every value. The important ones:
 - `APP_BASE_URL=https://your-domain.com`
-- `SESSION_SECRET`, `ADMIN_PASSWORD`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`
+- `SESSION_SECRET`, `REMINDER_CRON_SECRET`, `ADMIN_PASSWORD`, `VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`
 - `DATABASE_URL` (Neon, or the local one from step 5)
 - `KITCHEN_LAT`, `KITCHEN_LNG`, `DELIVERY_FEE`
 - the `SMTP_` settings for password reset emails
