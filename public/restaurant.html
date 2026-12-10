@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
     <link rel="stylesheet" href="styles.css?v=20261115-1" />
-    <link rel="stylesheet" href="theme.css?v=20261115-1" />
+    <link rel="stylesheet" href="theme.css?v=20261210-1" />
   </head>
   <body class="dashboard-body admin-body" data-app-title="Orders" data-logout-redirect="login.html">
     <div class="admin-shell">
@@ -68,6 +68,7 @@
               </div>
             </div>
             <div class="admin-topbar-actions">
+              <button type="button" class="sound-pill" id="orders-sound" aria-pressed="false" title="Chime when a new order arrives">Sound</button>
               <span class="live-pill" id="orders-live">Live</span>
             </div>
           </div>
@@ -145,7 +146,7 @@
       })();
     </script>
     <script src="admin-shell.js?v=20261115-1"></script>
-    <script src="restaurant.js?v=20261209-1"></script>
+    <script src="restaurant.js?v=20261210-1"></script>
     <script src="staff-dashboard-links.js?v=20261115-1"></script>
   </body>
 </html>

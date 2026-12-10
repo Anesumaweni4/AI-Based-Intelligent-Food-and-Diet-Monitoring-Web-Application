@@ -464,15 +464,10 @@ function parseInventoryQuantity(value) {
   return Number(quantity.toFixed(3));
 }
 
+// Today in the kitchen's time zone (a server in another time zone, such as
+// Render's UTC, would otherwise start the day at 02:00 Harare time).
 function getCurrentRevenueDayRange() {
-  const now = new Date();
-  const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate());
-  const startOfNextDay = new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1);
-  const toDatabaseTimestamp = (date) => date.toISOString().slice(0, 19).replace('T', ' ');
-  return {
-    start: toDatabaseTimestamp(startOfDay),
-    end: toDatabaseTimestamp(startOfNextDay)
-  };
+  return kitchenDayRange(kitchenDateString());
 }
 
 function getBillingPeriodRange(period) {
@@ -2109,7 +2104,7 @@ app.get('/api/admin/summary', async (req, res) => {
     const revenueDay = getCurrentRevenueDayRange();
     const totals = await get(`
       SELECT
-        COUNT(*) AS total_orders,
+        SUM(CASE WHEN created_at >= ? AND created_at < ? THEN 1 ELSE 0 END) AS total_orders,
         COALESCE(SUM(
           CASE
             WHEN status = 'Collected' AND collected_at >= ? AND collected_at < ? THEN total
@@ -2117,9 +2112,9 @@ app.get('/api/admin/summary', async (req, res) => {
           END
         ), 0) AS revenue,
         SUM(CASE WHEN status = 'Pending' THEN 1 ELSE 0 END) AS pending,
-        SUM(CASE WHEN status = 'Delivered' THEN 1 ELSE 0 END) AS delivered
+        SUM(CASE WHEN status = 'Delivered' AND delivered_at >= ? AND delivered_at < ? THEN 1 ELSE 0 END) AS delivered
       FROM orders
-    `, [revenueDay.start, revenueDay.end]);
+    `, [revenueDay.start, revenueDay.end, revenueDay.start, revenueDay.end, revenueDay.start, revenueDay.end]);
 
     const users = await all(
       'SELECT id, full_name, username, role, email, recovery_whatsapp, wallet_balance_cents, monthly_account_enabled FROM users ORDER BY created_at DESC'
@@ -2808,9 +2803,65 @@ async function attachOrderItems(orders, { withDescription = false } = {}) {
   return orders.map((order) => ({ ...order, items: itemsByOrderId.get(String(order.id)) || [] }));
 }
 
+// ---------------------------------------------------------------------------
+// Which orders the kitchen screen and admin load. By default only today's
+// orders plus any still in progress from earlier days, so the lists stay small
+// as the history grows. ?date=YYYY-MM-DD loads one past day (the history view).
+// "Today" is the kitchen's day (APP_TIMEZONE, Africa/Harare), not the server's.
+// ---------------------------------------------------------------------------
+const KITCHEN_TIME_ZONE = dietService.TIME_ZONE || 'Africa/Harare';
+const ACTIVE_ORDER_STATUS_LIST = ['Pending', 'Preparing', 'Ready for Pickup', 'Out for Delivery'];
+
+function kitchenDateString(date = new Date()) {
+  return new Intl.DateTimeFormat('en-CA', { timeZone: KITCHEN_TIME_ZONE, year: 'numeric', month: '2-digit', day: '2-digit' }).format(date);
+}
+
+// Start and end of a kitchen day as UTC database timestamps (orders are saved in UTC).
+function kitchenDayRange(dateString) {
+  const [year, month, day] = dateString.split('-').map(Number);
+  const noonUtc = new Date(Date.UTC(year, month - 1, day, 12));
+  const parts = Object.fromEntries(new Intl.DateTimeFormat('en-US', {
+    timeZone: KITCHEN_TIME_ZONE, hourCycle: 'h23', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', second: '2-digit'
+  }).formatToParts(noonUtc).map((part) => [part.type, part.value]));
+  const offsetMs = Date.UTC(+parts.year, +parts.month - 1, +parts.day, +parts.hour, +parts.minute, +parts.second) - noonUtc.getTime();
+  const start = new Date(Date.UTC(year, month - 1, day) - offsetMs);
+  const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+  const toDb = (date) => date.toISOString().slice(0, 19).replace('T', ' ');
+  return { start: toDb(start), end: toDb(end) };
+}
+
+function isValidDateString(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const date = new Date(`${value}T00:00:00Z`);
+  return !Number.isNaN(date.getTime()) && date.toISOString().slice(0, 10) === value;
+}
+
+// Returns the orders for the request's scope, or null if ?date= is invalid.
+async function loadOrdersForScope(query) {
+  if (query.scope === 'all') {
+    return all('SELECT * FROM orders ORDER BY created_at DESC, id DESC');
+  }
+  if (query.date !== undefined && query.date !== '') {
+    if (!isValidDateString(query.date)) return null;
+    const range = kitchenDayRange(query.date);
+    return all(
+      'SELECT * FROM orders WHERE created_at >= ? AND created_at < ? ORDER BY created_at DESC, id DESC',
+      [range.start, range.end]
+    );
+  }
+  const today = kitchenDayRange(kitchenDateString());
+  return all(
+    `SELECT * FROM orders
+     WHERE (created_at >= ? AND created_at < ?) OR status IN (${ACTIVE_ORDER_STATUS_LIST.map(() => '?').join(', ')})
+     ORDER BY created_at DESC, id DESC`,
+    [today.start, today.end, ...ACTIVE_ORDER_STATUS_LIST]
+  );
+}
+
 app.get('/api/orders', requireAdminApi, async (req, res) => {
   try {
-    const orders = await all('SELECT * FROM orders ORDER BY created_at DESC, id DESC');
+    const orders = await loadOrdersForScope(req.query);
+    if (!orders) return res.status(400).json({ message: 'Choose a valid date.' });
     res.json(await attachOrderItems(orders, { withDescription: true }));
   } catch (error) {
     console.error('Error fetching orders:', error);
@@ -3468,7 +3519,9 @@ app.get('/api/delivery/config', (req, res) => {
 
 app.get('/api/restaurant/orders', requireCashierOrAdminApi, async (req, res) => {
   try {
-    const orders = await all('SELECT * FROM orders ORDER BY created_at DESC, id DESC');
+    // The full history (scope=all) is only for the admin's CSV download.
+    const orders = await loadOrdersForScope({ date: req.query.date });
+    if (!orders) return res.status(400).json({ message: 'Choose a valid date.' });
     if (req.accountUser.role !== 'admin') orders.forEach((order) => { delete order.delivery_code; });
     res.json(await attachOrderItems(orders));
   } catch (error) {

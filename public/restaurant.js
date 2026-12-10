@@ -21,6 +21,11 @@ const STATUS_TONES = {
 };
 const STATUS_LABELS = { Pending: 'Waiting' };
 
+// liveOrders: today's orders plus any still in progress (refreshed every 5 s).
+// historyOrders: one earlier day, loaded when a past date is picked.
+// restaurantOrders: whichever of the two is on screen.
+let liveOrders = [];
+let historyOrders = [];
 let restaurantOrders = [];
 let ordersSignature = '';
 let statusFilter = 'all';
@@ -95,10 +100,14 @@ function getSearchFilteredOrders() {
   });
 }
 
+function isHistoryView() {
+  return Boolean(orderDateInput.value) && orderDateInput.value !== todayKey();
+}
+
 function renderStats() {
-  const count = (statuses) => restaurantOrders.filter((order) => statuses.includes(order.status)).length;
+  const count = (statuses) => liveOrders.filter((order) => statuses.includes(order.status)).length;
   const today = todayKey();
-  const doneToday = restaurantOrders.filter((order) =>
+  const doneToday = liveOrders.filter((order) =>
     DONE_STATUSES.includes(order.status) && getOrderLocalDate(order.collected_at || order.created_at) === today);
   const salesToday = doneToday.reduce((sum, order) => sum + Number(order.total || 0), 0);
 
@@ -177,7 +186,7 @@ function renderOrderCard(order) {
   const phone = String(order.phone || '').trim();
 
   return `
-    <article class="kitchen-order" data-tone="${tone}" data-card-id="${id}">
+    <article class="kitchen-order${isNewOrder(order) ? ' is-new' : ''}" data-tone="${tone}" data-card-id="${id}">
       <header class="kitchen-order-head">
         <div>
           <p class="kitchen-order-number">Order <strong>#${id}</strong></p>
@@ -244,9 +253,10 @@ function renderRestaurantOrders() {
   renderTabs(searchFiltered);
 
   orderResultsMessage.classList.remove('error');
+  const scope = isHistoryView() ? ` on ${orderDateInput.value}` : " · today's orders and any still in progress";
   orderResultsMessage.textContent = restaurantOrders.length
-    ? `Showing ${orders.length} of ${restaurantOrders.length} order${restaurantOrders.length === 1 ? '' : 's'}`
-    : '';
+    ? `Showing ${orders.length} of ${restaurantOrders.length} order${restaurantOrders.length === 1 ? '' : 's'}${scope}`
+    : (isHistoryView() ? `No orders on ${orderDateInput.value}.` : '');
 
   if (!orders.length) {
     ordersContainer.innerHTML = restaurantOrders.length
@@ -292,6 +302,7 @@ async function updateOrderStatus(orderId, status) {
   } finally {
     busyOrders.delete(orderId);
     await loadOrders({ force: true });
+    if (isHistoryView()) await loadHistory();
   }
 }
 
@@ -331,6 +342,12 @@ async function loadOrders({ force = false } = {}) {
     const orders = await response.json();
     if (!response.ok) throw new Error(orders.message || 'Unable to load restaurant orders.');
     setUpdatedText(true);
+    noticeNewOrders(orders);
+    liveOrders = orders;
+    if (isHistoryView()) {
+      renderStats();
+      return;
+    }
     const signature = JSON.stringify(orders);
     restaurantOrders = orders;
     // Only redraw when something changed, so open confirmations and focus survive the refresh.
@@ -346,6 +363,137 @@ async function loadOrders({ force = false } = {}) {
     orderResultsMessage.classList.add('error');
   }
 }
+
+// An earlier day from the order history (the date filter).
+async function loadHistory() {
+  const date = orderDateInput.value;
+  ordersContainer.innerHTML = '<div class="orders-empty"><strong>Loading orders…</strong></div>';
+  try {
+    const response = await fetch(`/api/restaurant/orders?date=${encodeURIComponent(date)}`);
+    const orders = await response.json();
+    if (!response.ok) throw new Error(orders.message || 'Unable to load the orders for that day.');
+    if (orderDateInput.value !== date) return; // the date changed while loading
+    historyOrders = orders;
+    restaurantOrders = historyOrders;
+    ordersSignature = '';
+    renderRestaurantOrders();
+  } catch (error) {
+    orderResultsMessage.textContent = error.message;
+    orderResultsMessage.classList.add('error');
+  }
+}
+
+function showSelectedDay() {
+  if (isHistoryView()) {
+    loadHistory();
+  } else {
+    restaurantOrders = liveOrders;
+    ordersSignature = JSON.stringify(liveOrders);
+    renderRestaurantOrders();
+  }
+}
+
+// ---------------------------------------------------------------------------
+// New-order alert: a chime, a flashing card and a count in the tab title.
+// Browsers only allow sound after someone has tapped the page once, so the
+// "Sound" button (or any tap) switches it on.
+// ---------------------------------------------------------------------------
+const NEW_ORDER_HIGHLIGHT_MS = 2 * 60 * 1000;
+const soundButton = document.getElementById('orders-sound');
+const baseTitle = document.title;
+const seenOrderIds = new Set();
+const newOrderSince = new Map();
+let firstLoadDone = false;
+let audioContext = null;
+let soundWanted = localStorage.getItem('kitchenSound') !== 'off';
+
+function ensureAudio() {
+  if (!soundWanted) return null;
+  const AudioCtx = window.AudioContext || window.webkitAudioContext;
+  if (!AudioCtx) return null;
+  if (!audioContext) audioContext = new AudioCtx();
+  if (audioContext.state === 'suspended') audioContext.resume().catch(() => {});
+  return audioContext;
+}
+
+function playChime() {
+  const ctx = ensureAudio();
+  if (!ctx || ctx.state !== 'running') return;
+  const now = ctx.currentTime;
+  [[880, 0], [1175, 0.18], [1568, 0.36]].forEach(([frequency, delay]) => {
+    const osc = ctx.createOscillator();
+    const gain = ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.value = frequency;
+    gain.gain.setValueAtTime(0.0001, now + delay);
+    gain.gain.exponentialRampToValueAtTime(0.35, now + delay + 0.02);
+    gain.gain.exponentialRampToValueAtTime(0.0001, now + delay + 0.6);
+    osc.connect(gain).connect(ctx.destination);
+    osc.start(now + delay);
+    osc.stop(now + delay + 0.65);
+  });
+}
+
+function updateSoundButton() {
+  if (!soundButton) return;
+  const blocked = soundWanted && (!audioContext || audioContext.state !== 'running');
+  soundButton.dataset.state = !soundWanted ? 'off' : blocked ? 'blocked' : 'on';
+  soundButton.textContent = !soundWanted ? 'Sound off' : blocked ? 'Tap to turn on sound' : 'Sound on';
+  soundButton.setAttribute('aria-pressed', String(soundWanted && !blocked));
+}
+
+function isNewOrder(order) {
+  const since = newOrderSince.get(Number(order.id));
+  return Boolean(since) && order.status === 'Pending' && Date.now() - since < NEW_ORDER_HIGHLIGHT_MS;
+}
+
+function updateTitle() {
+  const fresh = liveOrders.filter(isNewOrder).length;
+  document.title = fresh ? `(${fresh}) New order${fresh === 1 ? '' : 's'} | ${baseTitle}` : baseTitle;
+}
+
+function noticeNewOrders(orders) {
+  let arrived = 0;
+  for (const order of orders) {
+    const id = Number(order.id);
+    if (seenOrderIds.has(id)) continue;
+    seenOrderIds.add(id);
+    if (firstLoadDone && order.status === 'Pending') {
+      newOrderSince.set(id, Date.now());
+      arrived += 1;
+    }
+  }
+  firstLoadDone = true;
+  if (arrived) playChime();
+  // Forget highlights that have expired.
+  for (const [id, since] of newOrderSince) {
+    if (Date.now() - since >= NEW_ORDER_HIGHLIGHT_MS) newOrderSince.delete(id);
+  }
+  setTimeout(updateTitle, 0);
+}
+
+if (soundButton) {
+  soundButton.addEventListener('click', () => {
+    // "on" turns it off; "off" or "tap to turn on" turns it on (with a test chime).
+    if (soundButton.dataset.state === 'on') {
+      soundWanted = false;
+    } else {
+      soundWanted = true;
+      ensureAudio();
+      setTimeout(playChime, 120); // a test chime so staff hear it works
+    }
+    localStorage.setItem('kitchenSound', soundWanted ? 'on' : 'off');
+    setTimeout(updateSoundButton, 150);
+  });
+}
+// Any tap on the page unlocks sound if it is wanted.
+document.addEventListener('pointerdown', (event) => {
+  if (event.target.closest('#orders-sound')) return; // the button handles itself
+  if (soundWanted && (!audioContext || audioContext.state !== 'running')) {
+    ensureAudio();
+    setTimeout(updateSoundButton, 150);
+  }
+}, { capture: true });
 
 ordersTabs.addEventListener('click', (event) => {
   const tab = event.target.closest('[data-orders-tab]');
@@ -369,15 +517,16 @@ ordersTabs.addEventListener('keydown', (event) => {
 });
 
 orderSearchInput.addEventListener('input', renderRestaurantOrders);
-orderDateInput.addEventListener('change', renderRestaurantOrders);
+orderDateInput.addEventListener('change', showSelectedDay);
 clearOrderFiltersButton.addEventListener('click', () => {
   orderSearchInput.value = '';
   orderDateInput.value = '';
   statusFilter = 'all';
-  renderRestaurantOrders();
+  showSelectedDay();
   orderSearchInput.focus();
 });
 
+updateSoundButton();
 loadOrders();
 setInterval(loadOrders, 5000);
 // Keep "x min ago" fresh even when no order changes.

@@ -1496,13 +1496,20 @@ function showOrderDetails(order, statusMessage = '') {
   if (!orderDialog.open) orderDialog.showModal();
 }
 
+// Today's view loads today's orders plus any still in progress; picking an
+// earlier date in the filter loads that day from the history.
 async function loadOrders() {
   try {
-    const response = await fetch('/api/orders');
+    const selectedDate = adminOrderDateInput.value;
+    const url = selectedDate && selectedDate !== getTodayLocalDate()
+      ? `/api/orders?date=${encodeURIComponent(selectedDate)}`
+      : '/api/orders';
+    const response = await fetch(url);
     const orders = await response.json();
     if (!response.ok) throw new Error(orders.message || 'Unable to load orders.');
+    if (adminOrderDateInput.value !== selectedDate) return; // the date changed while loading
     allOrders = orders;
-    downloadOrderHistoryButton.disabled = allOrders.length === 0;
+    downloadOrderHistoryButton.disabled = false;
     adminOrderResultsMessage.classList.remove('error');
     renderOrders();
   } catch (error) {
@@ -1513,13 +1520,17 @@ async function loadOrders() {
 }
 
 adminOrderSearchInput.addEventListener('input', renderOrders);
-adminOrderDateInput.addEventListener('change', renderOrders);
+adminOrderDateInput.addEventListener('change', () => {
+  renderOrders();
+  loadOrders();
+});
 adminOrderStatusSelect.addEventListener('change', renderOrders);
 clearAdminOrderFiltersButton.addEventListener('click', () => {
   adminOrderSearchInput.value = '';
   adminOrderDateInput.value = getTodayLocalDate();
   adminOrderStatusSelect.value = '';
   renderOrders();
+  loadOrders();
   adminOrderSearchInput.focus();
 });
 
@@ -1529,15 +1540,29 @@ function csvCell(value) {
   return `"${safeText.replace(/"/g, '""')}"`;
 }
 
-downloadOrderHistoryButton.addEventListener('click', () => {
-  if (!allOrders.length) return;
+downloadOrderHistoryButton.addEventListener('click', async () => {
+  // The page only holds today's orders, so fetch the full history for the file.
+  let historyOrders;
+  downloadOrderHistoryButton.disabled = true;
+  try {
+    const response = await fetch('/api/orders?scope=all');
+    historyOrders = await response.json();
+    if (!response.ok) throw new Error(historyOrders.message || 'Unable to load the order history.');
+  } catch (error) {
+    adminOrderResultsMessage.textContent = error.message || 'Unable to load the order history.';
+    adminOrderResultsMessage.classList.add('error');
+    return;
+  } finally {
+    downloadOrderHistoryButton.disabled = false;
+  }
+  if (!historyOrders.length) return;
 
   const rows = [[
     'Order ID', 'Customer', 'Phone', 'Address', 'Note', 'Date', 'Status',
     'Payment method', 'Item', 'Quantity', 'Unit price', 'Line total', 'Order total'
   ]];
 
-  allOrders.forEach((order) => {
+  historyOrders.forEach((order) => {
     const items = Array.isArray(order.items) && order.items.length ? order.items : [null];
     items.forEach((item) => {
       rows.push([
@@ -1580,8 +1605,8 @@ async function loadSummary() {
     const totals = data.totals || {};
     summaryContainer.innerHTML = `
       <div class="stats-grid">
-        <div class="stat-card stat-card-link" data-target="admin-orders" tabindex="0" role="button" aria-label="View total orders">
-          <span>Total Orders</span>
+        <div class="stat-card stat-card-link" data-target="admin-orders" tabindex="0" role="button" aria-label="View today's orders">
+          <span>Orders Today</span>
           <strong>${totals.total_orders || 0}</strong>
         </div>
         <div class="stat-card">
@@ -1593,7 +1618,7 @@ async function loadSummary() {
           <strong>${totals.pending || 0}</strong>
         </div>
         <div class="stat-card">
-          <span>Delivered</span>
+          <span>Delivered Today</span>
           <strong>${totals.delivered || 0}</strong>
         </div>
       </div>
@@ -1651,7 +1676,7 @@ async function loadSummary() {
           if (!response.ok) throw new Error(orders.message || 'Unable to load orders.');
 
           allOrders = orders;
-          totalOrdersStatus.textContent = `${orders.length} order${orders.length === 1 ? '' : 's'}, newest first. Select an order to see its details.`;
+          totalOrdersStatus.textContent = `${orders.length} order${orders.length === 1 ? '' : 's'} today or still in progress, newest first. Older days are in Orders: pick a date there.`;
           totalOrdersList.innerHTML = orders.length
             ? `<div class="aor-list">${orders.map((order) => orderRowHtml(order, 'data-total-order-id')).join('')}</div>`
             : '<div class="aor-empty"><strong>No orders yet</strong><p>Customer orders will appear here.</p></div>';
