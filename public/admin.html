@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
     <link rel="stylesheet" href="styles.css?v=20261210-d" />
-    <link rel="stylesheet" href="theme.css?v=20261210-e" />
+    <link rel="stylesheet" href="theme.css?v=20261210-g" />
   </head>
   <body class="dashboard-body admin-body">
     <div class="admin-shell">
@@ -40,6 +40,10 @@
           <a href="#stock">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg>
             Stock control
+          </a>
+          <a href="#ledger">
+            <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M4 9h16M4 14h16M9 9v11"/></svg>
+            Stock ledger
           </a>
           <a href="#menu">
             <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg>
@@ -157,6 +161,10 @@
                   <span class="quick-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 8l-9-5-9 5 9 5 9-5z"/><path d="M3 8v8l9 5 9-5V8"/><path d="M12 13v8"/></svg></span>
                   <span class="quick-text"><strong>Stock control</strong><small>Stock on hand and the ingredient ledger</small></span>
                   <span class="quick-badge" data-quick-badge="stock" hidden></span>
+                </a>
+                <a class="quick-tile" href="#ledger" data-tone="ink">
+                  <span class="quick-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M4 9h16M4 14h16M9 9v11"/></svg></span>
+                  <span class="quick-text"><strong>Stock ledger</strong><small>Daily stock history and who recorded it</small></span>
                 </a>
                 <a class="quick-tile" href="#menu" data-tone="amber">
                   <span class="quick-icon"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="16" rx="2"/><path d="M16 3v4M8 3v4M3 10h18"/></svg></span>
@@ -341,10 +349,20 @@
                   <p id="reorder-status" class="schedule-status credit-status" role="status" aria-live="polite"></p>
                 </form>
               </div>
+              <a class="stock-ledger-link" href="#ledger"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M4 9h16M4 14h16M9 9v11"/></svg> View the stock ledger <span aria-hidden="true">→</span></a>
+            </section>
 
+            <section class="weekly-menu-section" id="ledger" aria-labelledby="ledger-title">
+              <div class="stock-head">
+                <div>
+                  <p class="eyebrow">Inventory history</p>
+                  <h3 id="ledger-title">Stock Ledger</h3>
+                </div>
+              </div>
+              <p class="schedule-help">Every day's opening, used, added and closing amount for each stock item, and who recorded it. To add or use stock, go to <a href="#stock">Stock control</a>.</p>
               <div class="cashier-stock-ledger-wrap stock-ledger">
                 <div class="stock-entry-head">
-                  <h4>Stock ledger</h4>
+                  <h4>Day by day</h4>
                   <span class="stock-legend"><i class="is-used"></i> Used <i class="is-added"></i> Added</span>
                 </div>
                 <div class="schedule-table-wrap">

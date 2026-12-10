@@ -6000,3 +6000,23 @@
 .reorder-form small { color: var(--muted-ink); font-size: 0.8rem; }
 .reorder-form .schedule-status { flex-basis: 100%; margin: 0; }
 .reorder-form .schedule-status:empty { display: none; }
+
+/* Stock control links to the separate Stock ledger page */
+.stock-ledger-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 22px;
+  padding: 10px 16px;
+  border: 1px solid var(--line-strong);
+  border-radius: 999px;
+  background: #fff;
+  color: var(--ink-soft);
+  font-weight: 700;
+  font-size: 0.9rem;
+  text-decoration: none;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.stock-ledger-link .icon { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; }
+.stock-ledger-link:hover, .stock-ledger-link:focus-visible { border-color: var(--terracotta); color: var(--terracotta-dark); }
+#ledger .stock-ledger { margin-top: 18px; }
