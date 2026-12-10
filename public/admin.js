@@ -1107,16 +1107,19 @@ async function loadInventory() {
             <td>${formatLedgerChange(entry.used, entry.unit, '-')}</td>
             <td>${formatLedgerChange(entry.added, entry.unit, '+')}</td>
             <td class="ledger-closing">${formatStockQuantity(entry.closing)} ${escapeHtml(entry.unit)}</td>
+            <td class="ledger-by">${(entry.recorded_by || []).length
+              ? entry.recorded_by.map((name) => `<span class="ledger-by-name${name === 'Admin' ? ' is-admin' : ''}">${escapeHtml(name)}</span>`).join('')
+              : '<span class="ledger-zero">—</span>'}</td>
           </tr>
         `).join('')
-      : '<tr><td colspan="6" class="ledger-empty">No stock activity has been recorded yet.</td></tr>';
+      : '<tr><td colspan="7" class="ledger-empty">No stock activity has been recorded yet.</td></tr>';
     syncStockSelection();
     if (!inventoryLoadedOnce) setStockStatus('');
     inventoryLoadedOnce = true;
   } catch (error) {
     setStockStatus(error.message, 'error');
     if (!inventoryLoadedOnce) {
-      stockLedgerBody.innerHTML = '<tr><td colspan="6" class="ledger-empty">Unable to load the stock ledger.</td></tr>';
+      stockLedgerBody.innerHTML = '<tr><td colspan="7" class="ledger-empty">Unable to load the stock ledger.</td></tr>';
       stockOnHand.innerHTML = '<div class="stock-onhand-empty">Unable to load stock levels.</div>';
     }
   }

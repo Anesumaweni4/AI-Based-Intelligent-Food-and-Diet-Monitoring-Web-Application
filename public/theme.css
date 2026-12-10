@@ -5920,3 +5920,20 @@
   .pay-option { transition: none; }
   .pay-option:hover:not(:disabled) { transform: none; }
 }
+
+/* Stock ledger: who recorded the movement */
+.cashier-stock-ledger tr > .ledger-by,
+.cashier-stock-ledger thead th:last-child { text-align: left !important; }
+.ledger-by { white-space: normal !important; min-width: 120px; }
+.ledger-by-name {
+  display: inline-block;
+  margin: 2px 4px 2px 0;
+  padding: 3px 9px;
+  border-radius: 999px;
+  background: #f4ede4;
+  color: var(--ink-soft);
+  font-size: 0.8rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+.ledger-by-name.is-admin { background: #f8e9e2; color: var(--terracotta-dark); }

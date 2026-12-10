@@ -2332,7 +2332,8 @@ app.get('/api/cashier/inventory', requireCashierOrAdminApi, async (req, res) => 
     );
     const movements = await all(
       `SELECT m.id, m.inventory_item_id, m.movement_date, m.quantity, m.type,
-              i.name AS item_name, i.unit, u.full_name AS recorded_by
+              i.name AS item_name, i.unit, u.full_name AS recorder_name,
+              u.username AS recorder_username, u.role AS recorder_role
        FROM inventory_movements m
        JOIN inventory_items i ON i.id = m.inventory_item_id
        LEFT JOIN users u ON u.id = m.created_by
@@ -2376,10 +2377,17 @@ app.get('/api/cashier/inventory', requireCashierOrAdminApi, async (req, res) => 
           opening,
           used: 0,
           added: 0,
-          closing: opening
+          closing: opening,
+          recorded_by: []
         };
         ledgerByDay.set(key, ledger);
       }
+      // Who recorded the stock on this day: "Admin" for administrators,
+      // otherwise the staff member's name.
+      const recorder = movement.recorder_role === 'admin'
+        ? 'Admin'
+        : String(movement.recorder_name || movement.recorder_username || '').trim();
+      if (recorder && !ledger.recorded_by.includes(recorder)) ledger.recorded_by.push(recorder);
 
       const quantity = Math.round(Number(movement.quantity) * 1000);
       if (movement.type === 'used') {
