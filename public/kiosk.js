@@ -51,9 +51,12 @@
   }
 
   // ---------- Menu ----------
+  let menuSignature = '';
+
   async function loadMenu() {
     try {
       const data = await api('/api/menu');
+      const before = menuSignature;
       state.menu = (data.items || []).map((item) => ({
         id: Number(item.id),
         name: item.name,
@@ -69,7 +72,10 @@
         if (!item || item.stock === 0) state.cart.delete(id);
         else if (qty > item.stock) state.cart.set(id, item.stock);
       }
-      if (state.current === 'menu') renderMenu();
+      // Only redraw when something changed, so a refresh never swaps the
+      // buttons under a customer's finger.
+      menuSignature = JSON.stringify(state.menu) + JSON.stringify([...state.cart]);
+      if (state.current === 'menu' && menuSignature !== before) renderMenu();
       renderCartBar();
     } catch (error) {
       if (state.current === 'menu' && !state.menu.length) {
@@ -84,33 +90,62 @@
     return seen;
   }
 
-  function renderMenu() {
-    const cats = categories();
-    const main = $('menu-main');
-    if (!state.menu.length) {
-      main.innerHTML = '<p class="menu-empty">There is no menu today. Please ask at the counter.</p>';
-      $('category-rail').innerHTML = '';
-      return;
+  // The category row is built once and then only updated, so a tap is never
+  // lost to a rebuild and the row keeps its scroll position on phones.
+  let railSignature = '';
+
+  function renderRail(cats) {
+    const rail = $('category-rail');
+    const signature = cats.join('|');
+    if (signature !== railSignature || rail.children.length !== cats.length) {
+      railSignature = signature;
+      rail.innerHTML = cats.map((cat) => `<button type="button" class="category-btn" data-cat="${escapeHtml(cat)}"><span>${escapeHtml(cat)}</span></button>`).join('');
     }
-    if (!cats.includes(state.category)) state.category = cats[0];
-    $('category-rail').innerHTML = cats.map((cat) => {
-      const inCart = state.menu.filter((m) => m.category === cat).reduce((n, m) => n + (state.cart.get(m.id) || 0), 0);
-      return `<button type="button" class="category-btn${cat === state.category ? ' is-active' : ''}" data-cat="${escapeHtml(cat)}"${cat === state.category ? ' aria-current="page"' : ''}>
-        <span>${escapeHtml(cat)}</span>${inCart ? `<span class="category-count">${inCart}</span>` : ''}
-      </button>`;
-    }).join('');
+    rail.querySelectorAll('.category-btn').forEach((button) => {
+      const active = button.dataset.cat === state.category;
+      button.classList.toggle('is-active', active);
+      if (active) button.setAttribute('aria-current', 'page');
+      else button.removeAttribute('aria-current');
+    });
+    renderCategoryCounts();
+  }
+
+  function renderItems() {
     const items = state.menu.filter((m) => m.category === state.category)
       .sort((a, b) => (b.stock > 0) - (a.stock > 0)); // available meals first
-    main.innerHTML = `<section class="menu-section">
-      <h2>${escapeHtml(state.category)}</h2>
+    const available = items.filter((m) => m.stock > 0).length;
+    const note = !available
+      ? '<p class="menu-section-note">Everything here is sold out for now. Please choose another section.</p>'
+      : available < items.length
+        ? `<p class="menu-section-note">${available} of ${items.length} available</p>`
+        : '';
+    $('menu-main').innerHTML = `<section class="menu-section">
+      <h2>${escapeHtml(state.category)}</h2>${note}
       <div class="menu-grid">${items.map(renderItem).join('')}</div>
     </section>`;
   }
 
+  function renderMenu() {
+    const cats = categories();
+    if (!state.menu.length) {
+      $('menu-main').innerHTML = '<p class="menu-empty">There is no menu today. Please ask at the counter.</p>';
+      $('category-rail').innerHTML = '';
+      railSignature = '';
+      return;
+    }
+    if (!cats.includes(state.category)) state.category = cats[0];
+    renderRail(cats);
+    renderItems();
+  }
+
   function selectCategory(cat) {
+    if (!cat) return;
     state.category = cat;
-    renderMenu();
+    renderRail(categories());
+    renderItems();
     $('menu-main').scrollTop = 0;
+    const active = $('category-rail').querySelector('.category-btn.is-active');
+    if (active && active.scrollIntoView) active.scrollIntoView({ block: 'nearest', inline: 'nearest' });
   }
 
   function renderItem(item) {
@@ -335,12 +370,16 @@
   document.addEventListener('click', (event) => {
     const inc = event.target.closest('[data-inc]');
     const dec = event.target.closest('[data-dec]');
-    const cat = event.target.closest('.category-btn');
     const dining = event.target.closest('[data-dining]');
     if (inc) changeQty(Number(inc.dataset.inc), 1);
     else if (dec) changeQty(Number(dec.dataset.dec), -1);
-    else if (cat) selectCategory(cat.dataset.cat);
     else if (dining) startOrder(dining.dataset.dining);
+  });
+
+  // Category chips listen on the row itself.
+  $('category-rail').addEventListener('click', (event) => {
+    const cat = event.target.closest('.category-btn');
+    if (cat) selectCategory(cat.dataset.cat);
   });
 
   $('dining-pill').addEventListener('click', () => {
