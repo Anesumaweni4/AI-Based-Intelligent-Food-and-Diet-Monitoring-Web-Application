@@ -2328,7 +2328,7 @@ app.post('/api/admin/cashiers', async (req, res) => {
 app.get('/api/cashier/inventory', requireCashierOrAdminApi, async (req, res) => {
   try {
     const items = await all(
-      'SELECT id, name, unit, current_quantity FROM inventory_items ORDER BY name'
+      'SELECT id, name, unit, current_quantity, reorder_level FROM inventory_items ORDER BY name'
     );
     const movements = await all(
       `SELECT m.id, m.inventory_item_id, m.movement_date, m.quantity, m.type,
@@ -2484,6 +2484,28 @@ app.post('/api/cashier/stock-usage', requireCashierOrAdminApi, (req, res) => {
 
 app.post('/api/cashier/stock-receipts', requireCashierOrAdminApi, (req, res) => {
   return recordInventoryMovement(req, res, 'received');
+});
+
+// Admin sets the amount at which a stock item shows "Running low" (0 = no warning).
+app.put('/api/admin/inventory/:id/reorder-level', async (req, res) => {
+  const itemId = Number(req.params.id);
+  const level = Number(req.body?.reorderLevel);
+  if (!Number.isInteger(itemId) || itemId <= 0) {
+    return res.status(400).json({ message: 'Choose a stock item.' });
+  }
+  if (!Number.isFinite(level) || level < 0 || level > 100000) {
+    return res.status(400).json({ message: 'Enter a warning level between 0 and 100000.' });
+  }
+  try {
+    const item = await get('SELECT id, name, unit FROM inventory_items WHERE id = ?', [itemId]);
+    if (!item) return res.status(404).json({ message: 'That stock item was not found.' });
+    const rounded = Math.round(level * 1000) / 1000;
+    await run('UPDATE inventory_items SET reorder_level = ? WHERE id = ?', [rounded, itemId]);
+    return res.json({ id: itemId, reorder_level: rounded });
+  } catch (error) {
+    console.error('Unable to save the low-stock level:', error.message);
+    return res.status(500).json({ message: 'Unable to save the low-stock level.' });
+  }
 });
 
 app.get('/api/cashier/students', requireCashierOrAdminApi, async (req, res) => {

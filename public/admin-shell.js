@@ -139,7 +139,10 @@
     setBadge('orders', Number(pendingCard?.querySelector('strong')?.textContent) || 0, 'pending', 'amber');
   });
   watch(document.getElementById('stock-onhand'), () => {
-    setBadge('stock', document.querySelectorAll('#stock-onhand .stock-item.is-empty').length, 'out of stock', 'red');
+    const out = document.querySelectorAll('#stock-onhand .stock-item.is-empty').length;
+    const low = document.querySelectorAll('#stock-onhand .stock-item.is-low').length;
+    if (out) setBadge('stock', out, low ? `out · ${low} low` : 'out of stock', 'red');
+    else setBadge('stock', low, 'running low', 'amber');
   });
   watch(document.getElementById('di-risk'), () => {
     const high = Number(document.querySelector('#di-risk [data-risk-count="high"]')?.textContent) || 0;

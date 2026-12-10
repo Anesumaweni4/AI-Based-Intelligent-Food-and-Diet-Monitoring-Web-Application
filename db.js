@@ -605,6 +605,23 @@ async function initializeDatabase({ seedData = true, requireEmpty = false } = {}
     `);
   }
 
+  // Low-stock warning: the item shows "Running low" at or below this amount.
+  // Empty until set; startup fills in a default for the item's unit.
+  if (postgresPool) {
+    await postgresPool.query('ALTER TABLE inventory_items ADD COLUMN IF NOT EXISTS reorder_level DECIMAL(12,3)');
+  } else if (sqliteDb) {
+    const inventoryColumns = new Set((await sqliteAll('PRAGMA table_info(inventory_items)')).map((column) => column.name));
+    if (!inventoryColumns.has('reorder_level')) await sqliteRun('ALTER TABLE inventory_items ADD COLUMN reorder_level DECIMAL(12,3)');
+  } else {
+    const [inventoryRows] = await pool.query(
+      `SELECT COLUMN_NAME FROM INFORMATION_SCHEMA.COLUMNS WHERE TABLE_SCHEMA = ? AND TABLE_NAME = 'inventory_items'`,
+      [dbConfig.database]
+    );
+    if (!inventoryRows.some((row) => row.COLUMN_NAME === 'reorder_level')) {
+      await pool.query('ALTER TABLE inventory_items ADD COLUMN reorder_level DECIMAL(12,3) NULL');
+    }
+  }
+
   if (postgresPool) {
     await postgresPool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS age INTEGER');
     await postgresPool.query('ALTER TABLE users ADD COLUMN IF NOT EXISTS email VARCHAR(255)');
@@ -1959,6 +1976,18 @@ async function initializeDatabase({ seedData = true, requireEmpty = false } = {}
       );
     }
   }
+
+  // Items without a low-stock level get a starting one for their unit;
+  // the admin can change it (or set 0 to turn the warning off).
+  await run(
+    `UPDATE inventory_items SET reorder_level = CASE
+       WHEN unit = 'bottles' THEN 6
+       WHEN unit = 'pieces' THEN 10
+       WHEN unit IN ('kg', 'L', 'packets') THEN 2
+       ELSE 5
+     END
+     WHERE reorder_level IS NULL`
+  );
 }
 
 async function replaceMenuSchedule(entries) {

@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
     <link rel="stylesheet" href="styles.css?v=20261210-d" />
-    <link rel="stylesheet" href="theme.css?v=20261210-d" />
+    <link rel="stylesheet" href="theme.css?v=20261210-e" />
   </head>
   <body class="dashboard-body admin-body" data-app-title="Cashier Desk" data-logout-redirect="login.html">
     <div class="admin-shell">
@@ -111,6 +111,7 @@
                   <div class="stat-card"><span>Students with credit</span><strong id="cashier-with-credit">—</strong></div>
                   <div class="stat-card"><span>Stock items</span><strong id="cashier-items">—</strong></div>
                   <div class="stat-card"><span>Out of stock</span><strong id="cashier-out-of-stock">—</strong></div>
+                  <div class="stat-card"><span>Running low</span><strong id="cashier-low-stock">—</strong></div>
                 </div>
               </div>
 
@@ -223,6 +224,7 @@
               <p class="schedule-help">Track kitchen ingredients separately from the customer menu. Record stock added and used in each item's unit; customer orders do not change these balances.</p>
 
               <h4 class="stock-subhead">Stock on hand <span class="stock-filter-note" id="stock-filter-note" hidden></span></h4>
+              <div class="stock-alert" id="stock-alert" role="status" aria-live="polite" hidden></div>
               <div class="stock-onhand" id="stock-onhand" aria-label="Current stock levels">
                 <div class="stock-onhand-empty">Loading stock levels…</div>
               </div>
@@ -327,8 +329,8 @@
       </div>
     </div>
 
-    <script src="admin-shell.js?v=20261115-1"></script>
-    <script src="cashier.js?v=20261210-1"></script>
+    <script src="admin-shell.js?v=20261210-1"></script>
+    <script src="cashier.js?v=20261210-2"></script>
     <script src="staff-dashboard-links.js?v=20261115-1"></script>
   </body>
 </html>

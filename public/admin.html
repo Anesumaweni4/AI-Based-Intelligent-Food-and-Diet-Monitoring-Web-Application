@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
     <link rel="stylesheet" href="styles.css?v=20261210-d" />
-    <link rel="stylesheet" href="theme.css?v=20261210-d" />
+    <link rel="stylesheet" href="theme.css?v=20261210-e" />
   </head>
   <body class="dashboard-body admin-body">
     <div class="admin-shell">
@@ -277,6 +277,7 @@
               <p class="schedule-help">Track kitchen ingredients separately from the customer menu. Record stock added and used in each item's unit; customer orders do not change these balances.</p>
 
               <h4 class="stock-subhead">Stock on hand <span class="stock-filter-note" id="stock-filter-note" hidden></span></h4>
+              <div class="stock-alert" id="stock-alert" role="status" aria-live="polite" hidden></div>
               <div class="stock-onhand" id="stock-onhand" aria-label="Current stock levels">
                 <div class="stock-onhand-empty">Loading stock levels…</div>
               </div>
@@ -326,6 +327,19 @@
                   </div>
                 </form>
                 <p id="stock-status" class="schedule-status credit-status" role="status" aria-live="polite"></p>
+                <form id="reorder-form" class="reorder-form" hidden>
+                  <label for="reorder-level">
+                    <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>
+                    Warn me when <strong id="reorder-item-name">this item</strong> is at or below
+                  </label>
+                  <div class="unit-input">
+                    <input id="reorder-level" type="number" min="0" max="100000" step="0.001" inputmode="decimal" required />
+                    <span id="reorder-unit" aria-hidden="true">kg</span>
+                  </div>
+                  <button type="submit" class="submit-btn reorder-save">Save warning</button>
+                  <small>Set 0 to turn the warning off for this item.</small>
+                  <p id="reorder-status" class="schedule-status credit-status" role="status" aria-live="polite"></p>
+                </form>
               </div>
 
               <div class="cashier-stock-ledger-wrap stock-ledger">
@@ -743,8 +757,8 @@
       </div>
     </dialog>
 
-    <script src="admin-shell.js?v=20261115-1"></script>
-    <script src="admin.js?v=20261210-4"></script>
+    <script src="admin-shell.js?v=20261210-1"></script>
+    <script src="admin.js?v=20261210-6"></script>
     <script src="admin-deliveries.js?v=20261210-2"></script>
     <script src="admin-diet.js?v=20261115-1"></script>
     <script src="staff-dashboard-links.js?v=20261115-1"></script>

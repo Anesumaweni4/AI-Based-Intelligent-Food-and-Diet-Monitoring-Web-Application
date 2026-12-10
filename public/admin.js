@@ -881,6 +881,58 @@ function syncStockSelection() {
   if (selectedItem && document.activeElement !== stockSearch) stockSearch.value = selectedItem.name;
   stockSearchClear.hidden = !stockSearch.value;
   filterStockCards();
+  syncReorderForm(selectedItem);
+}
+
+// --- Admin: the low-stock warning level for the chosen item ---
+const reorderForm = document.getElementById('reorder-form');
+const reorderInput = document.getElementById('reorder-level');
+const reorderStatus = document.getElementById('reorder-status');
+let reorderItemId = '';
+function syncReorderForm(item) {
+  if (!reorderForm) return;
+  reorderForm.hidden = !item;
+  if (!item) { reorderItemId = ''; return; }
+  document.getElementById('reorder-item-name').textContent = item.name;
+  document.getElementById('reorder-unit').textContent = item.unit;
+  // Keep what the admin is typing when the list refreshes.
+  if (String(item.id) !== reorderItemId || document.activeElement !== reorderInput) {
+    if (String(item.id) !== reorderItemId) reorderStatus.textContent = '';
+    reorderInput.value = formatStockQuantity(stockLevelOf(item)).replace(/,/g, '');
+  }
+  reorderItemId = String(item.id);
+}
+if (reorderForm) {
+  reorderForm.addEventListener('submit', async (event) => {
+    event.preventDefault();
+    const item = inventoryItems.find((entry) => String(entry.id) === reorderItemId);
+    if (!item) return;
+    const button = reorderForm.querySelector('button[type="submit"]');
+    button.disabled = true;
+    reorderStatus.className = 'schedule-status credit-status';
+    reorderStatus.textContent = 'Saving…';
+    try {
+      const response = await fetch(`/api/admin/inventory/${Number(item.id)}/reorder-level`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ reorderLevel: Number(reorderInput.value) })
+      });
+      const result = await readStockApiResponse(response);
+      if (!response.ok) throw new Error(result.message || 'Unable to save the warning.');
+      item.reorder_level = result.reorder_level;
+      reorderStatus.className = 'schedule-status credit-status is-success';
+      reorderStatus.textContent = Number(result.reorder_level) > 0
+        ? `Saved. ${item.name} will show "Running low" at ${formatStockQuantity(result.reorder_level)} ${item.unit} or less.`
+        : `Saved. No low-stock warning for ${item.name}.`;
+      reorderInput.blur();
+      await loadInventory();
+    } catch (error) {
+      reorderStatus.className = 'schedule-status credit-status error';
+      reorderStatus.textContent = error.message;
+    } finally {
+      button.disabled = false;
+    }
+  });
 }
 
 // --- Stock item search (combobox) ---
@@ -1059,6 +1111,52 @@ stockReceiptForm.addEventListener('reset', () => {
   });
 });
 
+// --- Low-stock warnings ---
+// An item is "low" at or below its warning level, and "out" at zero.
+const stockAlert = document.getElementById('stock-alert');
+function stockLevelOf(item) {
+  const level = Number(item.reorder_level);
+  return Number.isFinite(level) && level > 0 ? level : 0;
+}
+function stockStateOf(item) {
+  const quantity = Number(item.current_quantity) || 0;
+  if (quantity <= 0) return 'out';
+  const level = stockLevelOf(item);
+  return level > 0 && quantity <= level ? 'low' : 'ok';
+}
+function renderStockAlert(items) {
+  if (!stockAlert) return;
+  const out = items.filter((item) => stockStateOf(item) === 'out');
+  const low = items.filter((item) => stockStateOf(item) === 'low')
+    .sort((a, b) => (Number(a.current_quantity) / stockLevelOf(a)) - (Number(b.current_quantity) / stockLevelOf(b)));
+  if (!out.length && !low.length) {
+    stockAlert.hidden = true;
+    stockAlert.innerHTML = '';
+    return;
+  }
+  const chip = (item, state) => `<button type="button" class="stock-alert-chip is-${state}" data-stock-id="${Number(item.id)}">${escapeHtml(item.name)} <b>${formatStockQuantity(Number(item.current_quantity) || 0)} ${escapeHtml(item.unit)}</b></button>`;
+  const parts = [];
+  if (low.length) parts.push(`<span class="stock-alert-label is-low">Running low (${low.length})</span>${low.map((item) => chip(item, 'low')).join('')}`);
+  if (out.length) parts.push(`<span class="stock-alert-label is-out">Out of stock (${out.length})</span>${out.map((item) => chip(item, 'out')).join('')}`);
+  stockAlert.innerHTML = `
+    <div class="stock-alert-head">
+      <svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 9v4M12 17h.01"/><path d="M10.3 3.9L1.8 18a2 2 0 001.7 3h17a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/></svg>
+      <strong>Restock soon</strong>
+      <span>Tap an item to record stock added.</span>
+    </div>
+    ${parts.map((part) => `<div class="stock-alert-row">${part}</div>`).join('')}`;
+  stockAlert.hidden = false;
+}
+if (stockAlert) {
+  stockAlert.addEventListener('click', (event) => {
+    const chip = event.target.closest('.stock-alert-chip');
+    if (!chip) return;
+    stockItemSelect.value = chip.dataset.stockId;
+    syncStockSelection();
+    stockQuantity.focus();
+  });
+}
+
 async function loadInventory() {
   if (!inventoryLoadedOnce) setStockStatus('Loading stock inventory…');
   try {
@@ -1086,17 +1184,23 @@ async function loadInventory() {
     stockOnHand.innerHTML = result.items.length
       ? result.items.map((item) => {
           const quantity = Number(item.current_quantity) || 0;
-          const isEmpty = quantity <= 0;
+          const level = stockLevelOf(item);
+          const state = stockStateOf(item);
+          const stateText = state === 'out' ? 'Out of stock' : state === 'low' ? 'Running low' : 'In stock';
           return `
-            <button type="button" class="stock-item${isEmpty ? ' is-empty' : ''}" data-stock-id="${Number(item.id)}" aria-pressed="false"
-              aria-label="${escapeHtml(item.name)}: ${formatStockQuantity(quantity)} ${escapeHtml(item.unit)} on hand. Select to record a movement.">
+            <button type="button" class="stock-item${state === 'out' ? ' is-empty' : state === 'low' ? ' is-low' : ''}" data-stock-id="${Number(item.id)}" aria-pressed="false"
+              aria-label="${escapeHtml(item.name)}: ${formatStockQuantity(quantity)} ${escapeHtml(item.unit)} on hand, ${stateText.toLowerCase()}. Select to record a movement.">
               <span class="stock-item-name">${escapeHtml(item.name)}</span>
               <span class="stock-item-qty"><strong>${formatStockQuantity(quantity)}</strong> ${escapeHtml(item.unit)}</span>
-              <span class="stock-item-state">${isEmpty ? 'Out of stock' : 'In stock'}</span>
+              <span class="stock-item-foot">
+                <span class="stock-item-state">${stateText}</span>
+                ${level > 0 ? `<span class="stock-item-level" title="Warning level">warn at ${formatStockQuantity(level)}</span>` : ''}
+              </span>
             </button>
           `;
         }).join('')
       : '<div class="stock-onhand-empty">No stock items have been set up yet.</div>';
+    renderStockAlert(result.items);
 
     stockLedgerBody.innerHTML = result.ledger.length
       ? result.ledger.map((entry) => `
