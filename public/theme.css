@@ -6020,3 +6020,24 @@
 .stock-ledger-link .icon { width: 18px; height: 18px; stroke: currentColor; fill: none; stroke-width: 2; }
 .stock-ledger-link:hover, .stock-ledger-link:focus-visible { border-color: var(--terracotta); color: var(--terracotta-dark); }
 #ledger .stock-ledger { margin-top: 18px; }
+
+/* Keep screen-reader-only fields (like the stock item list behind the
+   search box) at 1px, even where form styles set a width. */
+select.visually-hidden,
+input.visually-hidden {
+  width: 1px !important;
+  min-width: 0 !important;
+  height: 1px !important;
+  padding: 0 !important;
+}
+
+/* Phones: "Record added" and "Record used" share the row without spilling out */
+@media (max-width: 640px) {
+  .admin-body .stock-actions .submit-btn,
+  .admin-body .stock-actions .stock-btn-use {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 0 10px;
+    font-size: 0.92rem;
+  }
+}

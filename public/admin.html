@@ -8,7 +8,7 @@
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
     <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,wght@0,9..144,500;0,9..144,600;1,9..144,500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap" />
     <link rel="stylesheet" href="styles.css?v=20261210-d" />
-    <link rel="stylesheet" href="theme.css?v=20261210-g" />
+    <link rel="stylesheet" href="theme.css?v=20261210-j" />
   </head>
   <body class="dashboard-body admin-body">
     <div class="admin-shell">
@@ -282,7 +282,7 @@
                 </div>
                 <span class="stock-count" id="stock-count" hidden></span>
               </div>
-              <p class="schedule-help">Track kitchen ingredients separately from the customer menu. Record stock added and used in each item's unit; customer orders do not change these balances.</p>
+              <p class="schedule-help">Stock on hand for every kitchen ingredient and drink, kept separately from the customer menu; customer orders do not change these balances. Tap an item to record stock added or used.</p>
 
               <h4 class="stock-subhead">Stock on hand <span class="stock-filter-note" id="stock-filter-note" hidden></span></h4>
               <div class="stock-alert" id="stock-alert" role="status" aria-live="polite" hidden></div>
@@ -290,10 +290,21 @@
                 <div class="stock-onhand-empty">Loading stock levels…</div>
               </div>
 
+              <a class="stock-ledger-link" href="#ledger"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M4 9h16M4 14h16M9 9v11"/></svg> Record stock and view the ledger <span aria-hidden="true">→</span></a>
+            </section>
+
+            <section class="weekly-menu-section" id="ledger" aria-labelledby="ledger-title">
+              <div class="stock-head">
+                <div>
+                  <p class="eyebrow">Inventory history</p>
+                  <h3 id="ledger-title">Stock Ledger</h3>
+                </div>
+              </div>
+              <p class="schedule-help">Every day's opening, used, added and closing amount for each stock item, and who recorded it. Record stock added or used below, in each item's own unit.</p>
               <div class="stock-entry">
                 <div class="stock-entry-head">
                   <h4>Record a stock movement</h4>
-                  <span>Pick an item above or from the list</span>
+                  <span>Search for an item, or tap one in Stock control</span>
                 </div>
                 <form id="stock-receipt-form" class="cashier-stock-form stock-form">
                   <div class="field-group">
@@ -349,17 +360,7 @@
                   <p id="reorder-status" class="schedule-status credit-status" role="status" aria-live="polite"></p>
                 </form>
               </div>
-              <a class="stock-ledger-link" href="#ledger"><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 4h16v16H4z"/><path d="M4 9h16M4 14h16M9 9v11"/></svg> View the stock ledger <span aria-hidden="true">→</span></a>
-            </section>
 
-            <section class="weekly-menu-section" id="ledger" aria-labelledby="ledger-title">
-              <div class="stock-head">
-                <div>
-                  <p class="eyebrow">Inventory history</p>
-                  <h3 id="ledger-title">Stock Ledger</h3>
-                </div>
-              </div>
-              <p class="schedule-help">Every day's opening, used, added and closing amount for each stock item, and who recorded it. To add or use stock, go to <a href="#stock">Stock control</a>.</p>
               <div class="cashier-stock-ledger-wrap stock-ledger">
                 <div class="stock-entry-head">
                   <h4>Day by day</h4>
@@ -776,7 +777,7 @@
     </dialog>
 
     <script src="admin-shell.js?v=20261210-1"></script>
-    <script src="admin.js?v=20261210-6"></script>
+    <script src="admin.js?v=20261210-8"></script>
     <script src="admin-deliveries.js?v=20261210-2"></script>
     <script src="admin-diet.js?v=20261115-1"></script>
     <script src="staff-dashboard-links.js?v=20261115-1"></script>

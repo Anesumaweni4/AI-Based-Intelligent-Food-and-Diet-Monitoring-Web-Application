@@ -1007,7 +1007,9 @@ function chooseStockItem(id) {
 }
 
 function filterStockCards() {
-  const query = stockSearch.value.trim();
+  // The item search sits on the Stock ledger page now, so Stock control
+  // always shows every card.
+  const query = '';
   const ids = new Set(getStockMatches(query).map((item) => String(item.id)));
   let shown = 0;
   stockOnHand.querySelectorAll('.stock-item').forEach((card) => {
@@ -1151,9 +1153,7 @@ if (stockAlert) {
   stockAlert.addEventListener('click', (event) => {
     const chip = event.target.closest('.stock-alert-chip');
     if (!chip) return;
-    stockItemSelect.value = chip.dataset.stockId;
-    syncStockSelection();
-    stockQuantity.focus();
+    openStockEntry(chip.dataset.stockId);
   });
 }
 
@@ -1231,12 +1231,22 @@ async function loadInventory() {
 
 stockItemSelect.addEventListener('change', syncStockSelection);
 
+// Tapping an item in Stock control opens the Stock ledger page with that
+// item chosen, ready to record stock added or used.
+function openStockEntry(itemId) {
+  stockItemSelect.value = String(itemId);
+  syncStockSelection();
+  if (location.hash !== '#ledger') location.hash = 'ledger';
+  setTimeout(() => {
+    stockQuantity.focus({ preventScroll: true });
+    stockQuantity.closest('.stock-entry')?.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  }, 80);
+}
+
 stockOnHand.addEventListener('click', (event) => {
   const card = event.target.closest('.stock-item');
   if (!card) return;
-  stockItemSelect.value = card.dataset.stockId;
-  syncStockSelection();
-  stockQuantity.focus();
+  openStockEntry(card.dataset.stockId);
 });
 
 stockReceiptForm.addEventListener('submit', async (event) => {
